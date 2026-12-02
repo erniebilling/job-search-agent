@@ -9,7 +9,7 @@ spec:
       type: string
   steps:
     - name: kubectl-set-image
-      image: bitnami/kubectl:latest
+      image: alpine/k8s:1.36.6
       script: |
         #!/bin/sh
         set -eu

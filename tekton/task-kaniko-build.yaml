@@ -21,7 +21,7 @@ spec:
     - name: source
   steps:
     - name: build-and-push
-      image: gcr.io/kaniko-project/executor:latest
+      image: ghcr.io/osscontainertools/kaniko:v1.29.2
       args:
         - --context=$(workspaces.source.path)/$(params.context-subpath)
         - --dockerfile=$(workspaces.source.path)/$(params.context-subpath)/$(params.dockerfile)

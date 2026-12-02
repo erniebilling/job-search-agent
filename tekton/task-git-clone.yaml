@@ -18,7 +18,7 @@ spec:
     - name: output
   steps:
     - name: clone
-      image: alpine/git:latest
+      image: alpine/git:v2.54.1
       script: |
         #!/bin/sh
         set -eu
