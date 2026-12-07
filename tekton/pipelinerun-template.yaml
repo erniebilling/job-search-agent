@@ -20,7 +20,12 @@ metadata:
 spec:
   pipelineRef:
     name: jobfit-build-deploy
-  serviceAccountName: jobfit-pipeline
+  taskRunTemplate:
+    serviceAccountName: jobfit-pipeline
+    podTemplate:
+      # Build on Pi 5s only (NVMe root disks); see tekton/trigger.yaml.
+      nodeSelector:
+        hardware: pi5
   params:
     - name: git-url
       value: https://github.com/erniebilling/job-search-agent.git

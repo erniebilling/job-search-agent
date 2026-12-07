@@ -30,6 +30,13 @@ spec:
         - --dockerfile=$(workspaces.source.path)/$(params.context-subpath)/$(params.dockerfile)
         - --destination=$(params.image)
         - --destination=$(params.additional-image)
+        # Layer cache in the cluster registry: an unchanged step (notably the
+        # pip install, which runs before the code is copied) is pulled from
+        # here instead of being rebuilt. The cache key covers the base image
+        # digest and the exact command, so changing the dependency list or
+        # the base image rebuilds that layer.
+        - --cache=true
+        - --cache-repo=registry.registry.svc.cluster.local:5000/jobfit/cache
         - --insecure
         - --insecure-pull
         - --skip-tls-verify

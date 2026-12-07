@@ -63,6 +63,14 @@ spec:
           name: jobfit-build-deploy
         taskRunTemplate:
           serviceAccountName: jobfit-pipeline
+          podTemplate:
+            # Build on Pi 5s only. Kaniko unpacks the base image, runs pip
+            # install and snapshots the filesystem inside its own container,
+            # i.e. on the node's root disk: ~1 min on a Pi 5's NVMe vs 13+ min
+            # on a Pi 4's SD card. Tekton also applies this to the affinity
+            # assistant, so the whole run (and its workspace) lands on a Pi 5.
+            nodeSelector:
+              hardware: pi5
         params:
           - name: git-url
             value: $(tt.params.git-repo-url)
