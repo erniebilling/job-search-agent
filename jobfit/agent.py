@@ -19,6 +19,7 @@ from jobfit.config import (
     OLLAMA_MODEL,
     OLLAMA_REPORT_MODEL,
     OLLAMA_TIMEOUT_SECONDS,
+    REPORT_MAX_TOKENS,
 )
 from jobfit.context import JobFitRunContext
 from jobfit.prompts import REPORT_AGENT_INSTRUCTIONS, SEARCH_AGENT_INSTRUCTIONS
@@ -32,8 +33,9 @@ def _build_model(model_name: str) -> OpenAIChatCompletionsModel:
     return OpenAIChatCompletionsModel(model=model_name, openai_client=ollama_client)
 
 
-def _model_settings() -> ModelSettings:
+def _model_settings(max_tokens: int | None = None) -> ModelSettings:
     return ModelSettings(
+        max_tokens=max_tokens,
         tool_choice="auto",
         parallel_tool_calls=True,
         # Greedy decoding for more consistent tool choices and report
@@ -110,7 +112,7 @@ def build_agents() -> JobFitAgents:
     report_agent = Agent(
         name="JobFit AI Report Writer",
         model=_build_model(OLLAMA_REPORT_MODEL),
-        model_settings=_model_settings(),
+        model_settings=_model_settings(max_tokens=REPORT_MAX_TOKENS),
         tools=[],
         instructions=REPORT_AGENT_INSTRUCTIONS,
     )

@@ -19,6 +19,14 @@ MAX_SEARCH_CALLS = 3
 MAX_PAGE_READS = 5
 MAX_SCRAPED_CHARS = 8000
 
+# Upper bound on the report writer's output. A normal report is about
+# 1,500-2,000 tokens. Without a cap, one run (2026-12-07) generated 5,900+
+# tokens at ~3 tok/s and was still going when the CronJob's
+# activeDeadlineSeconds killed it, so the run produced nothing. At this cap a
+# runaway report ends after ~15-20 minutes instead, and since Best Match and
+# Ranked Jobs come first, a cut-off report still yields usable entries.
+REPORT_MAX_TOKENS = 3000
+
 # A model can keep retrying read_job_page on a url it has already read,
 # getting the "already read" block every time without ever hitting
 # MAX_PAGE_READS (that only counts successful new reads). One real run did

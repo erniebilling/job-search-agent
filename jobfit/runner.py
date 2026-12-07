@@ -5,7 +5,7 @@ import re
 from agents import RunConfig, Runner
 
 from jobfit.agent import READING_DONE, build_agents
-from jobfit.config import MAX_AGENT_TURNS
+from jobfit.config import MAX_AGENT_TURNS, REPORT_MAX_TOKENS
 from jobfit.context import JobFitRunContext
 from jobfit.prompts import RUN_PROMPT_TEMPLATE
 
@@ -136,4 +136,16 @@ async def run_jobfit_once(cv_text: str, preferences: str) -> tuple[str, set[str]
         len(run_context.seen_urls),
         run_context.search_call_count,
     )
-    return extract_report(result.final_output), run_context.seen_urls
+    report = extract_report(result.final_output)
+    last_output_tokens = result.raw_responses[-1].usage.output_tokens if result.raw_responses else 0
+    if last_output_tokens >= REPORT_MAX_TOKENS:
+        log.warning(
+            "Report hit the %d-token output limit and was cut off (%d tokens generated)",
+            REPORT_MAX_TOKENS,
+            last_output_tokens,
+        )
+        report += (
+            f"\n\n*This report was cut off at the {REPORT_MAX_TOKENS}-token length limit; "
+            "later sections may be missing.*"
+        )
+    return report, run_context.seen_urls
