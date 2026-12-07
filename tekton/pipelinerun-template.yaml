@@ -7,7 +7,7 @@
 # or, with the tkn CLI:
 #   tkn pipeline start jobfit-build-deploy \
 #     -n jobfit \
-#     -p git-url=https://github.com/<you>/JobFit-AI.git \
+#     -p git-url=https://github.com/erniebilling/job-search-agent.git \
 #     -p git-revision=main \
 #     -p image-tag=$(date +%Y%m%d%H%M%S) \
 #     -w name=source,claimName=jobfit-pipeline-workspace \
@@ -23,7 +23,7 @@ spec:
   serviceAccountName: jobfit-pipeline
   params:
     - name: git-url
-      value: https://github.com/<you>/JobFit-AI.git
+      value: https://github.com/erniebilling/job-search-agent.git
     - name: git-revision
       value: main
     - name: image-tag

@@ -11,6 +11,9 @@ spec:
   params:
     - name: image
       type: string
+    - name: additional-image
+      type: string
+      description: A second tag to push the same build to (e.g. :latest alongside a commit-SHA tag).
     - name: context-subpath
       type: string
       default: "source"
@@ -26,6 +29,7 @@ spec:
         - --context=$(workspaces.source.path)/$(params.context-subpath)
         - --dockerfile=$(workspaces.source.path)/$(params.context-subpath)/$(params.dockerfile)
         - --destination=$(params.image)
+        - --destination=$(params.additional-image)
         - --insecure
         - --insecure-pull
         - --skip-tls-verify

@@ -15,4 +15,7 @@ spec:
         set -eu
         kubectl set image deployment/jobfit-web jobfit-web="$(params.image)" -n jobfit
         kubectl set image cronjob/jobfit-worker jobfit-worker="$(params.image)" -n jobfit
-        kubectl rollout status deployment/jobfit-web -n jobfit --timeout=180s
+        # Recreate strategy + an RWO Longhorn volume: the new pod waits for the
+        # old one to stop and the volume to detach (observed ~3 min when it
+        # moves nodes) before pulling the image, so 180s was too tight.
+        kubectl rollout status deployment/jobfit-web -n jobfit --timeout=600s

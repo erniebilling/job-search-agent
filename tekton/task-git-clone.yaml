@@ -14,6 +14,7 @@ spec:
     - name: revision
       type: string
       default: "main"
+      description: Branch, tag or full commit SHA to check out.
   workspaces:
     - name: output
   steps:
@@ -22,7 +23,14 @@ spec:
       script: |
         #!/bin/sh
         set -eu
+        # revision may be a branch, a tag or a full commit SHA (the webhook
+        # trigger passes the pushed commit's SHA). `git clone --branch` only
+        # accepts branch/tag names, so fetch the revision explicitly instead;
+        # GitHub serves fetches of any reachable commit by SHA.
         rm -rf "$(workspaces.output.path)/source"
-        git clone --depth 1 --branch "$(params.revision)" "$(params.url)" "$(workspaces.output.path)/source"
+        git init -q "$(workspaces.output.path)/source"
         cd "$(workspaces.output.path)/source"
+        git remote add origin "$(params.url)"
+        git fetch -q --depth 1 origin "$(params.revision)"
+        git checkout -q FETCH_HEAD
         echo "Cloned $(git rev-parse HEAD)"

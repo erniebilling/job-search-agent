@@ -14,6 +14,12 @@ spec:
     - name: image-tag
       type: string
       default: "latest"
+      description: >-
+        Tag to build and deploy. The webhook trigger passes the commit SHA so
+        every deploy changes the image reference and actually rolls the
+        Deployment (re-setting an unchanged :latest is a no-op). :latest is
+        always pushed as well, so k8s/*.yaml (which reference :latest) stay
+        valid if re-applied.
   workspaces:
     - name: source
   tasks:
@@ -35,6 +41,8 @@ spec:
       params:
         - name: image
           value: registry.registry.svc.cluster.local:5000/jobfit:$(params.image-tag)
+        - name: additional-image
+          value: registry.registry.svc.cluster.local:5000/jobfit:latest
         - name: context-subpath
           value: source
       workspaces:

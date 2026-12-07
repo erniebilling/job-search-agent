@@ -1,0 +1,123 @@
+# Build and deploy on every push to main.
+#
+# GitHub -> https://webhook.broken-top.com/ (Cloudflare tunnel, see
+# k3s/infrastructure/cloudflare-tunnel) -> the shared `github-webhook`
+# EventListener in tekton-pipelines -> this Trigger -> a PipelineRun of
+# jobfit-build-deploy in the jobfit namespace.
+#
+# These live in tekton-pipelines because the EventListener only resolves
+# triggers in its own namespace. The EventListener itself is shared with
+# vfr-outlook and defined in that repo (vfr-outlook/tekton/09-event-listener.yaml);
+# it must list `- triggerRef: jobfit-trigger` for this file to take effect.
+#
+# GitHub side (repo Settings -> Webhooks), once:
+#   Payload URL:  https://webhook.broken-top.com/
+#   Content type: application/json
+#   Secret:       the secretToken value of tekton-pipelines/github-webhook-secret
+#   Events:       Just the push event
+#
+# Apply:
+#   kubectl apply -f tekton/trigger.yaml
+---
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerBinding
+metadata:
+  name: jobfit-binding
+  namespace: tekton-pipelines
+  labels:
+    app.kubernetes.io/part-of: tekton-ci
+spec:
+  params:
+    - name: git-repo-url
+      value: $(body.repository.clone_url)
+    - name: git-revision
+      value: $(body.after)
+---
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerTemplate
+metadata:
+  name: jobfit-template
+  namespace: tekton-pipelines
+  labels:
+    app.kubernetes.io/part-of: tekton-ci
+spec:
+  params:
+    - name: git-repo-url
+      description: HTTPS clone URL of the repository
+    - name: git-revision
+      description: Full SHA of the pushed commit
+  resourcetemplates:
+    - apiVersion: tekton.dev/v1
+      kind: PipelineRun
+      metadata:
+        generateName: jobfit-build-deploy-
+        namespace: jobfit
+        labels:
+          app.kubernetes.io/part-of: tekton-ci
+          ci.tekton.dev/repo: job-search-agent
+        annotations:
+          ci.tekton.dev/git-url: $(tt.params.git-repo-url)
+          ci.tekton.dev/git-revision: $(tt.params.git-revision)
+      spec:
+        pipelineRef:
+          name: jobfit-build-deploy
+        taskRunTemplate:
+          serviceAccountName: jobfit-pipeline
+        params:
+          - name: git-url
+            value: $(tt.params.git-repo-url)
+          - name: git-revision
+            value: $(tt.params.git-revision)
+          - name: image-tag
+            value: $(tt.params.git-revision)
+        timeouts:
+          pipeline: 60m
+        workspaces:
+          # A fresh volume per run (deleted with the PipelineRun), so two
+          # pushes in quick succession don't share and clobber one checkout
+          # the way they would on the fixed jobfit-pipeline-workspace PVC.
+          - name: source
+            volumeClaimTemplate:
+              spec:
+                accessModes: ["ReadWriteOnce"]
+                storageClassName: longhorn-ephemeral
+                resources:
+                  requests:
+                    storage: 2Gi
+---
+apiVersion: triggers.tekton.dev/v1beta1
+kind: Trigger
+metadata:
+  name: jobfit-trigger
+  namespace: tekton-pipelines
+  labels:
+    app.kubernetes.io/part-of: tekton-ci
+spec:
+  interceptors:
+    # Verifies GitHub's HMAC signature with the shared webhook secret and
+    # only accepts push events.
+    - ref:
+        kind: ClusterInterceptor
+        name: github
+      params:
+        - name: secretRef
+          value:
+            secretName: github-webhook-secret
+            secretKey: secretToken
+        - name: eventTypes
+          value: ["push"]
+    # Pushes to main of this repo only; branch deletions push an all-zero
+    # `after` SHA and have nothing to build.
+    - ref:
+        kind: ClusterInterceptor
+        name: cel
+      params:
+        - name: filter
+          value: >-
+            body.repository.full_name == 'erniebilling/job-search-agent' &&
+            body.ref == 'refs/heads/main' &&
+            body.deleted == false
+  bindings:
+    - ref: jobfit-binding
+  template:
+    ref: jobfit-template
