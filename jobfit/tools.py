@@ -19,6 +19,25 @@ log = logging.getLogger(__name__)
 
 _MARKDOWN_LINK_RE = re.compile(r"\]\((https?://[^)\s]+)\)")
 
+# Uppercase OR/AND/NOT are boolean operators to most search engines. A real
+# run copied "Bend, OR" from the preferences into the query as
+# "... Bend OR remote United States", which the engines read as "either
+# side", so the results lost their focus.
+_SEARCH_OPERATOR_RE = re.compile(r"\b(OR|AND|NOT)\b")
+_JOB_WORD_RE = re.compile(r"\b(jobs?|hiring|careers?|openings?|positions?|vacanc(y|ies))\b", re.IGNORECASE)
+
+
+def normalize_search_query(query: str) -> str:
+    """Lowercase uppercase search operators (the agent never means them as
+    operators) and make sure the query asks for jobs. Without a job word, a
+    query like "senior graphic designer Bend Oregon" ranks design agencies
+    selling their services alongside, or above, actual job postings."""
+    query = _SEARCH_OPERATOR_RE.sub(lambda m: m.group(1).lower(), query)
+    query = " ".join(query.split())
+    if not _JOB_WORD_RE.search(query):
+        query = f"{query} jobs"
+    return query
+
 
 def _extract_linked_urls(markdown_text: str) -> set[str]:
     """Pull every url out of a markdown link in scraped page content. A
@@ -79,6 +98,10 @@ def search_jobs(ctx: RunContextWrapper[JobFitRunContext], query: str, limit: int
         )
     ctx.context.search_call_count += 1
     safe_limit = max(1, min(int(limit), MAX_SEARCH_RESULTS))
+    normalized = normalize_search_query(query)
+    if normalized != query:
+        log.info("search_jobs query rewritten from %r", query)
+        query = normalized
     log.info("search_jobs query=%r limit=%d", query, safe_limit)
     response = requests.get(
         f"{OPENSERP_BASE_URL}/mega/search",

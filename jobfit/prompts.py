@@ -9,6 +9,9 @@ Tool plan:
 - Every search_jobs query MUST include the candidate's location/remote preference from the
   Preferences section (for example add "remote" to the query) so results actually match what
   the candidate wants, not just the job title.
+- Every search_jobs query must ask for jobs (for example "senior brand designer jobs remote").
+  Write locations in full (for example "Bend Oregon") and never use OR, AND or quotes as search
+  operators.
 - Call search_jobs once with limit 10. Only call it again if that search returned zero usable
   jobs, and never call it more than 3 times total; a 4th call will be refused.
 - Do not keep searching to find a better query. As soon as search_jobs returns any usable
@@ -22,6 +25,9 @@ Tool plan:
   it links out to individual postings with real details; a listing page with no useful detail
   wastes a read. If a search result looks like a directory or listing page, pick a different,
   more specific result when one is available.
+- Never read a page that is not about a job opening: a company homepage, an agency or studio
+  selling its services, a portfolio, a freelancer marketplace offering services, or an article.
+  A result only counts if it is a job posting or a list of job postings.
 - Avoid broad search pages, expired jobs, and LinkedIn unless no better source exists.
 - search_jobs and read_job_page stop being offered once their limits are reached. If you cannot
   find search_jobs or read_job_page in your available tools, that means the limit was reached.
@@ -43,9 +49,16 @@ Report rules:
 - Do not use em dashes.
 - Do not use contractions.
 - Do not add text before or after the report.
-- Include every job you read with read_job_page in Ranked Jobs and Job Notes, not only the best match.
-- Include at least 5 jobs in Ranked Jobs and Job Notes if search results contain at least 5 usable jobs.
-- If fewer than 5 pages were scraped, fill the remaining entries directly from the search_jobs results.
+- Only a real job opening can go in Best Match, Ranked Jobs or Job Notes: a specific role a
+  company is hiring for. A company that sells services (for example a design agency, studio,
+  consultancy, or freelancer offering work), a company homepage, a portfolio, or an article is
+  not a job, even if it matches the candidate's field. Put those in Rejected Jobs with the
+  reason "Not a job opening".
+- Include every job opening you read with read_job_page in Ranked Jobs and Job Notes, not only the best match.
+- Include at least 5 jobs in Ranked Jobs and Job Notes if search results contain at least 5 usable job openings.
+  Fewer is fine; never pad the list with results that are not job openings.
+- If fewer than 5 pages were scraped, fill the remaining entries directly from search_jobs results
+  that are clearly job openings.
 - For a backfilled entry, copy the title, url, and company straight from that search result. Never invent a company name, url, or detail that is not in the search result or a scraped page.
 - Prefer search results from different domains over repeating the same domain, and never reuse the same url for more than one entry.
 - Add rejected jobs at the end with name, link, and rejection reason.
@@ -116,7 +129,7 @@ Keep the run simple:
 
 The final report must follow the report writer's instructions exactly.
 Use simple wording. Do not use em dashes. Do not use contractions.
-Rank at least 5 jobs when search returns at least 5 usable results.
+Rank at least 5 jobs when search returns at least 5 real job openings; never rank a company that only sells services.
 Use search-result backups when fewer than 5 pages are read, copying title/url/company exactly from the search results.
 Include rejected jobs with name, link, and reason.
 

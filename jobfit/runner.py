@@ -1,5 +1,6 @@
 import datetime
 import logging
+import re
 
 from agents import RunConfig, Runner
 
@@ -16,6 +17,36 @@ _FORCE_REPORT_MESSAGE = (
     "search results and pages already in this conversation, write the final report now in "
     "the exact Markdown structure from your instructions, starting with '# JobFit AI Report'."
 )
+
+
+_US_STATES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
+    "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "DC": "District of Columbia",
+    "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho", "IL": "Illinois",
+    "IN": "Indiana", "IA": "Iowa", "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana",
+    "ME": "Maine", "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota",
+    "MS": "Mississippi", "MO": "Missouri", "MT": "Montana", "NE": "Nebraska", "NV": "Nevada",
+    "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico", "NY": "New York",
+    "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio", "OK": "Oklahoma", "OR": "Oregon",
+    "PA": "Pennsylvania", "RI": "Rhode Island", "SC": "South Carolina", "SD": "South Dakota",
+    "TN": "Tennessee", "TX": "Texas", "UT": "Utah", "VT": "Vermont", "VA": "Virginia",
+    "WA": "Washington", "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming",
+}
+# "City, ST": a two-letter state code right after a comma.
+_CITY_STATE_RE = re.compile(r",(\s*)([A-Z]{2})\b")
+
+
+def expand_state_abbreviations(preferences: str) -> str:
+    """Spell out "Bend, OR" as "Bend, Oregon" before the preferences reach
+    the model. The model copies locations into its search queries, and a bare
+    "OR" there is a boolean operator to search engines (see
+    tools.normalize_search_query, which can only lowercase it, losing the
+    state). Only codes right after a comma are expanded, so ordinary
+    uppercase words elsewhere are left alone."""
+    return _CITY_STATE_RE.sub(
+        lambda m: f",{m.group(1)}{_US_STATES[m.group(2)]}" if m.group(2) in _US_STATES else m.group(0),
+        preferences,
+    )
 
 
 def extract_report(text: str) -> str:
@@ -51,6 +82,7 @@ async def run_jobfit_once(cv_text: str, preferences: str) -> tuple[str, set[str]
     """Run the JobFit AI agent once and return the final report markdown plus the
     set of URLs it actually observed via search_jobs/read_job_page, so the report
     can be checked against ground truth instead of trusting the model's output."""
+    preferences = expand_state_abbreviations(preferences)
     prompt = RUN_PROMPT_TEMPLATE.format(cv_text=cv_text, preferences=preferences)
     log.info("Running agent, prompt length=%d chars, max_turns=%d", len(prompt), MAX_AGENT_TURNS)
     log.info("Job preferences used for this search: %s", preferences)

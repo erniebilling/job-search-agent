@@ -79,6 +79,8 @@ This reads the saved profile, runs the agent once, and stores the result. Reopen
 
 These manifests assume a single-node k3s cluster (e.g. on a Raspberry Pi) with Tekton Pipelines already installed, and OpenSERP/Ollama reachable from the cluster (adjust `k8s/configmap.yaml` for their actual addresses).
 
+OpenSERP is deployed from the k3s infrastructure manifests (`k3s/apps/openserp`), not from this repo. It must be a version that serves `GET /extract` (upstream `karust/openserp` 0.8.22 or later); without it every page read fails and reports are built from search snippets only.
+
 1. Apply the base resources:
 
    ```bash
