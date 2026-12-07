@@ -1,14 +1,25 @@
+from dataclasses import dataclass
+
 from agents import (
     Agent,
     AsyncOpenAI,
+    FunctionToolResult,
     ModelSettings,
     OpenAIChatCompletionsModel,
     RunContextWrapper,
+    ToolsToFinalOutputResult,
     handoff,
     set_tracing_disabled,
 )
 
-from jobfit.config import OLLAMA_BASE_URL, OLLAMA_MODEL, OLLAMA_REPORT_MODEL, OLLAMA_TIMEOUT_SECONDS
+from jobfit.config import (
+    MAX_CONSECUTIVE_REPEAT_READ_BLOCKS,
+    MAX_PAGE_READS,
+    OLLAMA_BASE_URL,
+    OLLAMA_MODEL,
+    OLLAMA_REPORT_MODEL,
+    OLLAMA_TIMEOUT_SECONDS,
+)
 from jobfit.context import JobFitRunContext
 from jobfit.prompts import REPORT_AGENT_INSTRUCTIONS, SEARCH_AGENT_INSTRUCTIONS
 from jobfit.tools import read_job_page, search_jobs
@@ -47,14 +58,55 @@ def _handoff_to_report_enabled(ctx: RunContextWrapper[JobFitRunContext], agent) 
     return ctx.context.read_call_count >= 1
 
 
-def build_agent() -> Agent[JobFitRunContext]:
+# Returned as the search agent's final output when code, not the model, ends
+# its turn; runner.run_jobfit_once then starts the report agent itself.
+READING_DONE = "__jobfit_reading_done__"
+
+
+def _reading_is_done(ctx: RunContextWrapper[JobFitRunContext]) -> bool:
+    """Same conditions under which read_job_page is removed from the toolset
+    (tools._read_job_page_enabled); search_jobs is removed at that point too."""
+    return (
+        ctx.context.read_call_count >= MAX_PAGE_READS
+        or ctx.context.repeat_read_block_count >= MAX_CONSECUTIVE_REPEAT_READ_BLOCKS
+    )
+
+
+def _stop_once_reading_is_done(
+    ctx: RunContextWrapper[JobFitRunContext], tool_results: list[FunctionToolResult]
+) -> ToolsToFinalOutputResult:
+    """Called after every batch of search agent tool calls. Once reading is
+    done, the handoff is the only thing the search agent can still do, but
+    letting the model make it cost a full turn: in a real run (2026-12-07) the
+    4B search model read all 15.9k tokens of page text, 15 minutes on this
+    hardware, only to output a 20-token handoff call, and then the report
+    model read the same pages again. It also read them with an empty prompt
+    cache, because removing the capped tools changes the tool definitions at
+    the top of the prompt. Ending the turn here skips all of that."""
+    if _reading_is_done(ctx):
+        return ToolsToFinalOutputResult(is_final_output=True, final_output=READING_DONE)
+    return ToolsToFinalOutputResult(is_final_output=False)
+
+
+@dataclass
+class JobFitAgents:
+    search: Agent[JobFitRunContext]
+    report: Agent[JobFitRunContext]
+
+
+def build_agents() -> JobFitAgents:
     """Two agents in a handoff chain instead of one model doing everything.
     search_agent (OLLAMA_MODEL) makes many small turns choosing search
     queries and urls, where a slower but more careful model pays off.
     report_agent (OLLAMA_REPORT_MODEL) makes one large generation over the
     full accumulated context, the single most expensive turn in the run,
     where raw throughput matters more. Defaults to the same model for both
-    if OLLAMA_REPORT_MODEL is unset, preserving single-model behavior."""
+    if OLLAMA_REPORT_MODEL is unset, preserving single-model behavior.
+
+    The search agent can still hand off by itself once it has read a page
+    and judges it has enough. When it uses up its reads instead, code ends
+    its turn (_stop_once_reading_is_done) and the runner starts the report
+    agent directly, so the search model never reads the page text."""
     report_agent = Agent(
         name="JobFit AI Report Writer",
         model=_build_model(OLLAMA_REPORT_MODEL),
@@ -68,6 +120,7 @@ def build_agent() -> Agent[JobFitRunContext]:
         model_settings=_model_settings(),
         tools=[search_jobs, read_job_page],
         handoffs=[handoff(report_agent, is_enabled=_handoff_to_report_enabled)],
+        tool_use_behavior=_stop_once_reading_is_done,
         instructions=SEARCH_AGENT_INSTRUCTIONS,
     )
-    return search_agent
+    return JobFitAgents(search=search_agent, report=report_agent)

@@ -4,7 +4,7 @@ import re
 
 from agents import RunConfig, Runner
 
-from jobfit.agent import build_agent
+from jobfit.agent import READING_DONE, build_agents
 from jobfit.config import MAX_AGENT_TURNS
 from jobfit.context import JobFitRunContext
 from jobfit.prompts import RUN_PROMPT_TEMPLATE
@@ -87,15 +87,31 @@ async def run_jobfit_once(cv_text: str, preferences: str) -> tuple[str, set[str]
     log.info("Running agent, prompt length=%d chars, max_turns=%d", len(prompt), MAX_AGENT_TURNS)
     log.info("Job preferences used for this search: %s", preferences)
     run_context = JobFitRunContext()
-    agent = build_agent()
+    agents = build_agents()
     run_config = RunConfig(workflow_name="JobFit AI Ollama Search", tracing_disabled=True)
     result = await Runner.run(
-        agent,
+        agents.search,
         prompt,
         context=run_context,
         max_turns=MAX_AGENT_TURNS,
         run_config=run_config,
     )
+
+    if result.final_output == READING_DONE:
+        # The search agent used up its page reads; code ends its turn there
+        # (see agent._stop_once_reading_is_done) and starts the report writer
+        # on the same conversation, as a model-made handoff would.
+        log.info(
+            "Search finished in code after %d page reads; starting the report writer",
+            run_context.read_call_count,
+        )
+        result = await Runner.run(
+            agents.report,
+            result.to_input_list(),
+            context=run_context,
+            max_turns=2,
+            run_config=run_config,
+        )
 
     if _looks_like_hallucinated_tool_call(result.final_output):
         log.warning(
