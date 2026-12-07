@@ -51,6 +51,17 @@ def save_profile(cv_filename: str, cv_pdf: bytes, cv_text: str, preferences: str
         )
 
 
+def update_preferences(preferences: str) -> bool:
+    """Update only the preferences of the saved profile, keeping its CV.
+    Returns False if there is no saved profile to update."""
+    with get_connection() as conn:
+        cursor = conn.execute(
+            "UPDATE profile SET preferences = ?, updated_at = ? WHERE id = 1",
+            (preferences, _now()),
+        )
+        return cursor.rowcount == 1
+
+
 def create_run(model_name: str) -> int:
     with get_connection() as conn:
         cursor = conn.execute(

@@ -12,11 +12,20 @@ THEME = gr.themes.Soft(
 )
 
 
-def save_profile(cv_file: str, preferences: str) -> str:
-    if not cv_file:
-        return "Upload a CV PDF first."
+def _has_saved_cv(profile) -> bool:
+    return profile is not None and bool((profile["cv_text"] or "").strip())
+
+
+def save_profile(cv_file: str | None, preferences: str) -> str:
     if not preferences.strip():
         return "Enter job preferences first."
+
+    if not cv_file:
+        # No new upload: keep the stored CV and only update the preferences.
+        if not _has_saved_cv(db.get_profile()):
+            return "Upload a CV PDF first."
+        db.update_preferences(preferences)
+        return "Saved. Kept the current CV and updated the preferences for the next scheduled run."
 
     cv_text, _logs = read_cv(cv_file)
     with open(cv_file, "rb") as f:
@@ -33,9 +42,17 @@ def save_profile(cv_file: str, preferences: str) -> str:
 
 def load_profile_status() -> str:
     profile = db.get_profile()
-    if profile is None or not (profile["cv_text"] or "").strip():
+    if not _has_saved_cv(profile):
         return "No profile saved yet."
-    return f"Current profile: {profile['cv_filename']} (last updated {profile['updated_at']})"
+    return (
+        f"Current profile: {profile['cv_filename']} (last updated {profile['updated_at']}). "
+        "Leave the CV field empty to keep this CV and only change the preferences."
+    )
+
+
+def load_saved_preferences() -> str:
+    profile = db.get_profile()
+    return (profile["preferences"] or "") if profile is not None else ""
 
 
 def render_run(run_row) -> str:
@@ -73,9 +90,9 @@ profile and displays results.
     )
 
     with gr.Tab("Profile"):
-        profile_status = gr.Markdown(load_profile_status())
+        profile_status = gr.Markdown()
         with gr.Row():
-            cv_input = gr.File(label="CV PDF", file_types=[".pdf"], type="filepath")
+            cv_input = gr.File(label="CV PDF (optional if one is already saved)", file_types=[".pdf"], type="filepath")
             preferences_input = gr.Textbox(
                 label="Job preferences",
                 lines=8,
@@ -92,6 +109,12 @@ profile and displays results.
             fn=load_profile_status,
             outputs=profile_status,
         )
+
+        # Filled on every page load rather than once at startup, so the page
+        # shows the profile as currently saved (including changes made since
+        # the server started) and the preferences can be edited in place.
+        demo.load(fn=load_profile_status, outputs=profile_status)
+        demo.load(fn=load_saved_preferences, outputs=preferences_input)
 
     with gr.Tab("Latest Report"):
         refresh_latest_button = gr.Button("Refresh")
