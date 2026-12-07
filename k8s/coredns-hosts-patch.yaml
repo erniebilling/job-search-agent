@@ -28,6 +28,8 @@ metadata:
   namespace: kube-system
 data:
   Corefile: |
+    # File managed by k3s. DO NOT EDIT.
+    # See: https://docs.k3s.io/advanced#coredns-custom-configuration-imports
     .:53 {
         errors
         health
@@ -42,12 +44,12 @@ data:
           fallthrough
         }
         prometheus :9153
-        forward . /etc/resolv.conf
         cache 30
         loop
         reload
         loadbalance
         import /etc/coredns/custom/*.override
+        forward . /etc/resolv.conf
     }
     import /etc/coredns/custom/*.server
   NodeHosts: |
@@ -58,4 +60,4 @@ data:
     192.168.1.105 pi5-2
     192.168.1.106 pi5-3
     192.168.1.107 pi5-4
-    192.168.0.202 pi5-llm-1
+    192.168.0.201 pi5-llm-1
