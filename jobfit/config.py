@@ -38,3 +38,9 @@ MAX_CONSECUTIVE_REPEAT_READ_BLOCKS = 2
 # This is set high enough that a real reply is normally waited out instead
 # of triggering a duplicate.
 OLLAMA_TIMEOUT_SECONDS = 2400
+
+# A worker run still marked 'running' after this long cannot still be alive:
+# the CronJob's activeDeadlineSeconds (k8s/cronjob-worker.yaml) kills the pod
+# at 5400s. The worker marks such runs failed on startup. Keep this at least
+# as large as activeDeadlineSeconds so an in-progress run is never touched.
+STALE_RUN_SECONDS = 5400

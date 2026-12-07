@@ -4,7 +4,7 @@ import sys
 import traceback
 
 from jobfit import db
-from jobfit.config import OLLAMA_MODEL
+from jobfit.config import OLLAMA_MODEL, STALE_RUN_SECONDS
 from jobfit.logging_utils import capture_run_logs
 from jobfit.report_parser import parse_report
 from jobfit.runner import run_jobfit_once
@@ -14,6 +14,9 @@ log = logging.getLogger(__name__)
 
 async def run() -> int:
     db.init_db()
+    stale_ids = db.fail_stale_runs(older_than_seconds=STALE_RUN_SECONDS)
+    if stale_ids:
+        log.warning("Marked %d stale 'running' run(s) as failed: %s", len(stale_ids), stale_ids)
     profile = db.get_profile()
 
     if profile is None or not (profile["cv_text"] or "").strip() or not (profile["preferences"] or "").strip():

@@ -60,6 +60,39 @@ def create_run(model_name: str) -> int:
         return cursor.lastrowid
 
 
+def fail_stale_runs(older_than_seconds: int) -> list[int]:
+    """Mark runs stuck in 'running' for longer than older_than_seconds as failed.
+
+    A run is left in 'running' when its process is killed before finish_run
+    gets to execute (e.g. the Kubernetes job deadline sends SIGTERM). Only rows
+    older than the cutoff are touched, so a run that is legitimately still in
+    progress (such as a manual job overlapping a scheduled one) is left alone.
+    Returns the ids of the runs that were marked failed."""
+    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=older_than_seconds)
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, started_at FROM runs WHERE status = 'running'"
+        ).fetchall()
+        stale_ids = [
+            row["id"] for row in rows if datetime.datetime.fromisoformat(row["started_at"]) < cutoff
+        ]
+        for run_id in stale_ids:
+            conn.execute(
+                """
+                UPDATE runs SET status = 'failed', finished_at = ?, error_message = ?
+                WHERE id = ? AND status = 'running'
+                """,
+                (
+                    _now(),
+                    "Run never recorded a result: the process was killed or interrupted before "
+                    "finishing (most likely the Kubernetes job deadline). Marked failed by a later "
+                    "worker startup; finished_at is when it was marked, not when it stopped.",
+                    run_id,
+                ),
+            )
+        return stale_ids
+
+
 def finish_run(
     run_id: int,
     status: str,
