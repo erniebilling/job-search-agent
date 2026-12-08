@@ -72,6 +72,14 @@ def list_run_choices() -> list[tuple[str, int]]:
     return [(f"#{r['id']} - {r['started_at']} ({r['status']})", r["id"]) for r in runs]
 
 
+def refresh_run_selector() -> gr.Dropdown:
+    # Returned as a component so Gradio updates the dropdown's choices. A
+    # bare list is taken as the dropdown's *value*, which is not one of its
+    # choices, so the refresh failed with a "Value ... is not in the list of
+    # choices" error.
+    return gr.Dropdown(choices=list_run_choices(), value=None)
+
+
 def get_report_for_run(run_id: int | None) -> str:
     if run_id is None:
         return "Select a run above."
@@ -118,16 +126,20 @@ profile and displays results.
 
     with gr.Tab("Latest Report"):
         refresh_latest_button = gr.Button("Refresh")
-        latest_report = gr.Markdown(get_latest_report())
+        latest_report = gr.Markdown()
         refresh_latest_button.click(fn=get_latest_report, outputs=latest_report)
+        # Filled on every page load, not once at server start, so a run that
+        # finished after the server started shows up without a refresh.
+        demo.load(fn=get_latest_report, outputs=latest_report)
 
     with gr.Tab("History"):
         refresh_history_button = gr.Button("Refresh run list")
-        run_selector = gr.Dropdown(label="Run", choices=list_run_choices(), type="value")
+        run_selector = gr.Dropdown(label="Run", choices=[], type="value")
         history_report = gr.Markdown()
 
-        refresh_history_button.click(fn=list_run_choices, outputs=run_selector)
+        refresh_history_button.click(fn=refresh_run_selector, outputs=run_selector)
         run_selector.change(fn=get_report_for_run, inputs=run_selector, outputs=history_report)
+        demo.load(fn=refresh_run_selector, outputs=run_selector)
 
 
 if __name__ == "__main__":
