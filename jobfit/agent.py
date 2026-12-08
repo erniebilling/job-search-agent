@@ -16,6 +16,7 @@ from jobfit.config import (
     MAX_CONSECUTIVE_REPEAT_READ_BLOCKS,
     MAX_PAGE_READS,
     OLLAMA_BASE_URL,
+    OLLAMA_MAX_RETRIES,
     OLLAMA_MODEL,
     OLLAMA_REPORT_MODEL,
     OLLAMA_TIMEOUT_SECONDS,
@@ -29,7 +30,12 @@ set_tracing_disabled(True)
 
 
 def _build_model(model_name: str) -> OpenAIChatCompletionsModel:
-    ollama_client = AsyncOpenAI(api_key="ollama", base_url=OLLAMA_BASE_URL, timeout=OLLAMA_TIMEOUT_SECONDS)
+    ollama_client = AsyncOpenAI(
+        api_key="ollama",
+        base_url=OLLAMA_BASE_URL,
+        timeout=OLLAMA_TIMEOUT_SECONDS,
+        max_retries=OLLAMA_MAX_RETRIES,
+    )
     return OpenAIChatCompletionsModel(model=model_name, openai_client=ollama_client)
 
 

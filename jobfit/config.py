@@ -36,16 +36,21 @@ REPORT_MAX_TOKENS = 3000
 # anywhere new.
 MAX_CONSECUTIVE_REPEAT_READ_BLOCKS = 2
 
-# The openai client's default read timeout (600s) is shorter than a single
-# prompt-processing pass can legitimately take on this hardware (observed up
-# to ~20 min on a long context). llama-server has no way to cancel a request
-# once the client stops waiting, so a client-side timeout does not free up
-# the slot: the abandoned request keeps running server-side while the retry
-# grabs a second slot, and the two compete for the same CPU threads, which
-# was the actual cause of the "parallel requests" seen in llama-server logs.
-# This is set high enough that a real reply is normally waited out instead
-# of triggering a duplicate.
-OLLAMA_TIMEOUT_SECONDS = 2400
+# Per-request timeout for the model server, with no automatic retries
+# (OLLAMA_MAX_RETRIES). The openai client's defaults (600s, 2 retries) do not
+# fit this hardware: a long reply legitimately takes 20+ minutes, and a retry
+# repeats the whole request from scratch. On 2026-12-07 a report reply hit the
+# old 2400s timeout, the client retried it, and the retry used up the rest of
+# the CronJob's 90-minute deadline, so the run saved nothing.
+#
+# The longest request now is the report: ~6 min to read a ~16k-token prompt on
+# the 2B model plus up to REPORT_MAX_TOKENS (3,000) at ~3 tok/s, ~23 min in
+# all. 30 min leaves margin; a request that takes longer is stuck, and failing
+# the run is better than waiting it out. llama-server drops a request when the
+# client disconnects (seen in its logs on 2026-12-07), so a timeout frees the
+# slot rather than leaving the request running.
+OLLAMA_TIMEOUT_SECONDS = 1800
+OLLAMA_MAX_RETRIES = 0
 
 # A worker run still marked 'running' after this long cannot still be alive:
 # the CronJob's activeDeadlineSeconds (k8s/cronjob-worker.yaml) kills the pod
