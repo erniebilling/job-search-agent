@@ -53,17 +53,27 @@ def extract_report(text: str) -> str:
     """Strip any narration a local model prepends before the report heading,
     then stamp the report with the date it was generated. Inserted in code
     rather than asked of the model, since the model has no reliable notion of
-    the current date and would either omit it or invent one."""
+    the current date and would either omit it or invent one.
+
+    If the model left the heading out but wrote the report itself (starting
+    at its first section, "## Best Match"), the heading is added here. The 2B
+    report model started doing that once it was started by code rather than
+    by its own handoff call (run 181, 2026-12-08)."""
     marker = "# JobFit AI Report"
+    first_section = "## Best Match"
     index = text.find(marker)
-    if index == -1:
+    if index != -1:
+        report = text[index:]
+    elif (section_index := text.find(first_section)) != -1:
+        log.info("Report heading missing; adding %r before %r", marker, first_section)
+        report = f"{marker}\n\n{text[section_index:]}"
+    else:
         log.warning(
             "Report marker %r not found in final_output (%d chars); returning unstripped text",
             marker,
             len(text),
         )
         return text
-    report = text[index:]
     generated_date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
     heading_end = len(marker)
     return f"{report[:heading_end]}\n\n*Generated on {generated_date}*{report[heading_end:]}"
