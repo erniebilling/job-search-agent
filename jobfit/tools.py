@@ -116,6 +116,7 @@ def search_jobs(ctx: RunContextWrapper[JobFitRunContext], query: str, limit: int
         if isinstance(item, dict) and item.get("url")
     ]
     ctx.context.seen_urls.update(r["url"] for r in results)
+    ctx.context.search_results.extend({"query": query, **r} for r in results)
     log.info("search_jobs query=%r returned %d usable results (of %d raw)", query, len(results), len(links))
     return json.dumps(results, ensure_ascii=False)
 
@@ -198,6 +199,9 @@ def read_job_page(ctx: RunContextWrapper[JobFitRunContext], url: str) -> str:
     # first job listing link at character offset 25000 on an 8000-char cutoff.
     linked_urls = _extract_linked_urls(response.text)
     ctx.context.seen_urls.update(linked_urls)
+    ctx.context.page_texts[url] = response.text
+    for linked_url in linked_urls:
+        ctx.context.link_sources.setdefault(linked_url, url)
     log.info(
         "read_job_page url=%s fetched %d chars (truncated to %d), found %d linked urls on the full page",
         url,

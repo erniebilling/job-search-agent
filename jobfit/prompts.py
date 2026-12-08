@@ -54,6 +54,12 @@ Report rules:
   consultancy, or freelancer offering work), a company homepage, a portfolio, or an article is
   not a job, even if it matches the candidate's field. Put those in Rejected Jobs with the
   reason "Not a job opening".
+- Copy each job's company and title from the search result or page that its link points to.
+  The companies in the candidate's CV are past employers, not openings: never list one as a
+  job unless that same page or search result shows it is hiring. If a page does not name the
+  company, write "Not listed" rather than guessing.
+- Every fact in Why it fits and Concerns must come from the job's page or search result.
+  The CV is only for judging fit, never a source of facts about the job.
 - Include every job opening you read with read_job_page in Ranked Jobs and Job Notes, not only the best match.
 - Include at least 5 jobs in Ranked Jobs and Job Notes if search results contain at least 5 usable job openings.
   Fewer is fine; never pad the list with results that are not job openings.
@@ -133,7 +139,8 @@ Rank at least 5 jobs when search returns at least 5 real job openings; never ran
 Use search-result backups when fewer than 5 pages are read, copying title/url/company exactly from the search results.
 Include rejected jobs with name, link, and reason.
 
-Candidate CV:
+Candidate CV (the candidate's own work history: every company named in it is a past
+employer, never a job opening):
 {cv_text}
 
 Preferences:

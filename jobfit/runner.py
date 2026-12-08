@@ -88,10 +88,11 @@ def _looks_like_hallucinated_tool_call(text: str) -> bool:
     return "# JobFit AI Report" not in text and "<tool_call>" in text
 
 
-async def run_jobfit_once(cv_text: str, preferences: str) -> tuple[str, set[str]]:
+async def run_jobfit_once(cv_text: str, preferences: str) -> tuple[str, JobFitRunContext]:
     """Run the JobFit AI agent once and return the final report markdown plus the
-    set of URLs it actually observed via search_jobs/read_job_page, so the report
-    can be checked against ground truth instead of trusting the model's output."""
+    run context: the URLs it actually observed via search_jobs/read_job_page and
+    the text behind them, so the report can be checked against ground truth
+    instead of trusting the model's output (report_parser, verify)."""
     preferences = expand_state_abbreviations(preferences)
     prompt = RUN_PROMPT_TEMPLATE.format(cv_text=cv_text, preferences=preferences)
     log.info("Running agent, prompt length=%d chars, max_turns=%d", len(prompt), MAX_AGENT_TURNS)
@@ -158,4 +159,4 @@ async def run_jobfit_once(cv_text: str, preferences: str) -> tuple[str, set[str]
             f"\n\n*This report was cut off at the {REPORT_MAX_TOKENS}-token length limit; "
             "later sections may be missing.*"
         )
-    return report, run_context.seen_urls
+    return report, run_context

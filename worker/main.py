@@ -6,8 +6,9 @@ import traceback
 from jobfit import db
 from jobfit.config import OLLAMA_MODEL, STALE_RUN_SECONDS
 from jobfit.logging_utils import capture_run_logs
-from jobfit.report_parser import parse_report
+from jobfit.report_parser import parse_ranked_jobs, parse_report
 from jobfit.runner import run_jobfit_once
+from jobfit.verify import annotate_report, check_ranked_entries
 
 log = logging.getLogger(__name__)
 
@@ -34,8 +35,15 @@ async def run() -> int:
         log.info("Starting run %s with model %s", run_id, OLLAMA_MODEL)
         log.info("CV file used for this run: %s", profile["cv_filename"])
         try:
-            report_markdown, seen_urls = await run_jobfit_once(profile["cv_text"], profile["preferences"])
-            entries = parse_report(report_markdown, seen_urls)
+            report_markdown, run_context = await run_jobfit_once(profile["cv_text"], profile["preferences"])
+            entries = parse_report(report_markdown, run_context.seen_urls)
+            # Flag ranked jobs whose company is not behind their own link
+            # (jobfit.verify): marked in the saved report, and kept out of
+            # job_entries along with the entries parse_report already dropped.
+            checks = check_ranked_entries(parse_ranked_jobs(report_markdown), run_context, profile["cv_text"])
+            report_markdown = annotate_report(report_markdown, checks)
+            flagged = {(c.rank, c.url) for c in checks if not c.verified}
+            entries = [e for e in entries if e["is_rejected"] or (e["rank"], e["url"]) not in flagged]
             if not entries:
                 log.warning("Report parsed to zero job entries; report may not match the expected structure")
             db.finish_run(
@@ -46,6 +54,7 @@ async def run() -> int:
             )
             if entries:
                 db.save_job_entries(run_id, entries)
+            db.save_run_sources(run_id, run_context.search_results, run_context.page_texts)
             log.info("Run %s succeeded with %d parsed job entries", run_id, len(entries))
             return 0
         except Exception as exc:

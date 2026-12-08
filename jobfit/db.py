@@ -134,6 +134,31 @@ def save_job_entries(run_id: int, entries: list[dict]) -> None:
         )
 
 
+def save_run_sources(run_id: int, search_results: list[dict], page_texts: dict[str, str]) -> None:
+    """Keep what the run saw (see run_sources in schema.sql): every search
+    result and the full text of every page read."""
+    rows = [
+        {"kind": "search_result", "query": r.get("query"), "url": r["url"], "title": r.get("title"), "text": r.get("description")}
+        for r in search_results
+    ] + [
+        {"kind": "page", "query": None, "url": url, "title": None, "text": text}
+        for url, text in page_texts.items()
+    ]
+    with get_connection() as conn:
+        conn.executemany(
+            """
+            INSERT INTO run_sources (run_id, kind, query, url, title, text)
+            VALUES (:run_id, :kind, :query, :url, :title, :text)
+            """,
+            [{**row, "run_id": run_id} for row in rows],
+        )
+
+
+def get_run_sources(run_id: int) -> list[sqlite3.Row]:
+    with get_connection() as conn:
+        return conn.execute("SELECT * FROM run_sources WHERE run_id = ? ORDER BY id", (run_id,)).fetchall()
+
+
 def list_runs(limit: int = 30) -> list[sqlite3.Row]:
     with get_connection() as conn:
         return conn.execute(

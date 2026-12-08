@@ -32,3 +32,18 @@ CREATE TABLE IF NOT EXISTS job_entries (
 );
 
 CREATE INDEX IF NOT EXISTS idx_job_entries_run_id ON job_entries(run_id);
+
+-- What a run actually saw: every search result (title and snippet) and the
+-- full text of every page it read, so a report can be audited afterwards.
+-- kind is 'search_result' or 'page'.
+CREATE TABLE IF NOT EXISTS run_sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL REFERENCES runs(id),
+    kind TEXT NOT NULL,
+    query TEXT,
+    url TEXT NOT NULL,
+    title TEXT,
+    text TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_run_sources_run_id ON run_sources(run_id);
