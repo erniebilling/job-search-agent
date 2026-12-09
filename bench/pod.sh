@@ -7,6 +7,7 @@
 #   bench/pod.sh run SCRIPT [ARGS...]   e.g. run run_phase1.py Qwen3.5-4B-Q4_K_M F1 --cv profile.json
 #   bench/pod.sh fetch                  copy /work/bench/results back to bench/results
 #   bench/pod.sh down                   delete the pod
+#   bench/pod.sh servers                base urls of the ready bench-llm pods (bench/llm-pods.yaml), comma-separated
 set -euo pipefail
 NS=jobfit
 POD=jobfit-bench
@@ -41,7 +42,11 @@ case "${1:-}" in
   down)
     kubectl -n $NS delete pod $POD --wait=false
     ;;
+  servers)
+    kubectl -n $NS get pods -l app=bench-llm -o jsonpath='{range .items[?(@.status.containerStatuses[0].ready==true)]}http://{.status.podIP}:8080,{end}' | sed 's/,$//'
+    echo
+    ;;
   *)
-    sed -n '2,10p' "$0"; exit 2
+    sed -n '2,11p' "$0"; exit 2
     ;;
 esac

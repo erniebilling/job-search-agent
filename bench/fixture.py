@@ -81,7 +81,7 @@ class Fixture:
     cv_text: str
 
     @classmethod
-    def load(cls, name: str, cv_file: str | None = None) -> "Fixture":
+    def load(cls, name: str, cv_file: str | None = None, need_cv: bool = True) -> "Fixture":
         path = os.path.join(FIXTURES_DIR, name)
         meta = json.load(open(os.path.join(path, "meta.json")))
         results = json.load(open(os.path.join(path, "search.json")))
@@ -91,7 +91,7 @@ class Fixture:
             page = os.path.join(path, "pages", f"{n:02d}.md")
             if os.path.exists(page):
                 pages[r["url"]] = open(page).read()
-        return cls(name, path, meta, results, labels, pages, _load_cv(path, meta, cv_file))
+        return cls(name, path, meta, results, labels, pages, _load_cv(path, meta, cv_file, need_cv))
 
     @property
     def preferences(self) -> str:
@@ -111,13 +111,15 @@ class Fixture:
         return out
 
 
-def _load_cv(path: str, meta: dict, cv_file: str | None) -> str:
+def _load_cv(path: str, meta: dict, cv_file: str | None, need_cv: bool = True) -> str:
     """The fixture's own CV (F2's is made up) if it has one, else the one
     given: a text file or a JSON profile export with cv_text. F1 and F3 use
     the candidate's real CV, which is never copied into the fixture."""
     if meta.get("cv_file"):
         cv_file = os.path.join(path, meta["cv_file"])
     if not cv_file:
+        if not need_cv:
+            return ""
         raise SystemExit(f"fixture {meta['name']} has no CV of its own; pass --cv FILE")
     text = open(cv_file).read()
     if cv_file.endswith(".json"):
@@ -130,6 +132,7 @@ def _load_cv(path: str, meta: dict, cv_file: str | None) -> str:
 @dataclass
 class FixtureServer:
     fixture: Fixture
+    overrides: dict[str, str] | None = None  # url -> text served instead of the recorded page (Track C3)
     searches: list[str] = field(default_factory=list)  # queries as sent (after normalize_search_query)
     reads: list[dict] = field(default_factory=list)  # {url, ok, label kind}
 
@@ -146,6 +149,8 @@ class FixtureServer:
         if url.endswith("/extract"):
             page_url = params.get("url")
             text = self.fixture.pages.get(page_url)
+            if self.overrides is not None and page_url in self.overrides:
+                text = self.overrides[page_url]
             label = self.fixture.label_for(page_url)
             self.reads.append({"url": page_url, "ok": text is not None, "kind": label["kind"] if label else "not-in-fixture"})
             if text is None:
@@ -156,12 +161,13 @@ class FixtureServer:
 
 
 @contextmanager
-def serve_fixture(fixture: Fixture):
+def serve_fixture(fixture: Fixture, overrides: dict[str, str] | None = None):
     """Answer jobfit.tools' openserp requests from the fixture, and record the
-    queries exactly as the model wrote them (before normalize_search_query)."""
+    queries exactly as the model wrote them (before normalize_search_query).
+    overrides: text to serve for some urls instead of the recorded page."""
     from jobfit import tools
 
-    server = FixtureServer(fixture)
+    server = FixtureServer(fixture, overrides)
     raw_queries = []
     real_normalize = tools.normalize_search_query
 

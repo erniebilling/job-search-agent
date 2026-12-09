@@ -83,9 +83,11 @@ uses the app's image (`bench/pod.sh`), not on the Mac.
 - `bench/fixture.py`: shared code. It answers the app's openserp requests from the fixture, so the real `search_jobs` and `read_job_page` run unchanged. It also logs each model turn: seconds, tokens, tool calls, and llama-server's prompt and generation time from `/metrics`.
 - `bench/run_phase1.py MODEL FIXTURE`: the app's `run_jobfit_once` with the real search model and a stub report writer. Logs the queries as the model wrote them (before `normalize_search_query`), the pages it read, the turns and how its turn ended.
 - `bench/run_phase2.py MODEL FIXTURE [--reads auto|0,1,5|phase1:FILE]`: a scripted search makes the fixture's search and reads a fixed set of pages, then `run_jobfit_once` runs the real report model exactly as production does. Saves the report and its timings.
-- `bench/score.py`: the automatic checks below, written to `bench/results/phase1.csv` and `phase2.csv`.
+- `bench/run_map.py MODEL FIXTURE --servers URL[,URL...]`: Track C1/C2. One request per page, spread over the servers (one at a time each). The JSON is constrained to a schema by llama-server (`--no-schema` to test without). Code then keeps job openings whose url is on their page, rewrites Indeed job-key links to the posting (`viewjob?jk=`), and drops duplicates: that list is the compact input.
+- `bench/run_phase2.py MODEL FIXTURE --compact MAPFILE`: Track C3. As phase 2, but each page read returns the map step's job list for that page (Markdown links, so the app's link and grounding checks still apply).
+- `bench/llm-pods.yaml`: Track C2's extra servers, one Qwen3.5-2B pod per Pi 5 node (`kubectl -n jobfit scale deploy/bench-llm --replicas=N`; `bench/pod.sh servers` lists their urls).
+- `bench/score.py`: the automatic checks below, one CSV per track in `bench/results/`: `phase1.csv`, `phase2.csv`, `map.csv`, `phase2c.csv`.
 - `bench/serve_model.sh start MODEL.gguf | stop | status`: run on pi5-llm-1. Stops production llama-server and serves one test model on port 8091 with production's settings and a 32k context; `stop` restarts production.
-- To do: `bench/run_map.py` and `run_phase2.py --compact` (Track C).
 
 Typical session (Mac, repo root):
 

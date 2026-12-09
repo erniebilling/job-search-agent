@@ -6,6 +6,10 @@ the app's own run_jobfit_once hands the conversation to the real report
 model, exactly as in production: same prompt, same length cap, same heading
 fix and retry. Every report model therefore sees identical input.
 
+With --compact MAPFILE (Track C3), each page read returns the job openings
+the map step extracted from it (run_map.py), as a short list of Markdown
+links, instead of the raw page; the pages read are the map run's pages.
+
 Which pages are read (--reads):
   auto            the first 5 search results that have a recorded page (default)
   0,1,5,6,9       these result numbers, in this order
@@ -37,6 +41,26 @@ from bench.fixture import (
 )
 
 
+def compact_pages(map_run: dict) -> dict[str, str]:
+    """What read_job_page returns for each page in a C3 run. Markdown links,
+    so the app's own checks (seen urls, grounding) work as for raw pages."""
+    by_page = {p["url"]: [] for p in map_run["pages"]}
+    for job in map_run["compact"]:
+        by_page[job["page"]].append(job)
+    out = {}
+    for url, jobs in by_page.items():
+        if not jobs:
+            out[url] = "No job openings were found on this page."
+            continue
+        lines = ["Job openings found on this page:", ""]
+        for j in jobs:
+            remote = "yes" if j.get("remote") else "no"
+            lines.append(f"- [{j.get('title') or 'Untitled'}]({j['url']}): {j.get('company') or 'company not listed'}; "
+                         f"{j.get('location') or 'location not listed'}; remote: {remote}")
+        out[url] = "\n".join(lines)
+    return out
+
+
 def pick_reads(fixture: Fixture, spec: str) -> list[str]:
     if spec == "auto":
         return [r["url"] for r in fixture.results if r["url"] in fixture.pages][:5]
@@ -52,7 +76,13 @@ async def run(args) -> dict:
     from jobfit.agent import build_agents
 
     fixture = Fixture.load(args.fixture, args.cv)
-    reads = pick_reads(fixture, args.reads)
+    overrides = None
+    if args.compact:
+        map_run = json.load(open(args.compact))
+        overrides = compact_pages(map_run)
+        reads = [p["url"] for p in map_run["pages"]] if args.reads == "auto" else pick_reads(fixture, args.reads)
+    else:
+        reads = pick_reads(fixture, args.reads)
     turns: list[dict] = []
 
     def build():
@@ -66,7 +96,7 @@ async def run(args) -> dict:
     started = datetime.datetime.now(datetime.timezone.utc).isoformat()
     t0 = time.time()
     error = report = ctx = None
-    with serve_fixture(fixture) as server:
+    with serve_fixture(fixture, overrides) as server:
         try:
             report, ctx = await runner.run_jobfit_once(fixture.cv_text, fixture.preferences)
         except Exception as exc:
@@ -78,6 +108,7 @@ async def run(args) -> dict:
         "fixture": args.fixture,
         "base_url": args.base_url,
         "reads_spec": args.reads,
+        "compact": args.compact,
         "started": started,
         "wall_secs": round(time.time() - t0, 1),
         "error": error,
@@ -97,10 +128,11 @@ def main():
     ap.add_argument("--base-url", default="http://pi5-llm-1:8091/v1")
     ap.add_argument("--cv", help="CV text file, or profile JSON with cv_text, for fixtures without their own")
     ap.add_argument("--reads", default="auto")
+    ap.add_argument("--compact", metavar="MAPFILE", help="Track C3: serve each page as the jobs a run_map.py run extracted")
     ap.add_argument("--label", help="results file name instead of the model name")
     args = ap.parse_args()
     data = asyncio.run(run(args))
-    path = save_result("phase2", args.fixture, args.label or args.model, data)
+    path = save_result("phase2c" if args.compact else "phase2", args.fixture, args.label or args.model, data)
     if data["report"]:
         with open(path.removesuffix(".json") + ".md", "w") as f:
             f.write(data["report"])

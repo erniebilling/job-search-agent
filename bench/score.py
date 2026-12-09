@@ -1,5 +1,7 @@
 """Score every run in bench/results/ against the fixtures' answer keys, and
-write bench/results/phase1.csv and bench/results/phase2.csv (one row per run).
+write one CSV per track to bench/results/ (one row per run): phase1.csv,
+phase2.csv, map.csv (C1/C2) and phase2c.csv (C3, the phase 2 checks on
+compact input).
 
 The checks are the automatic ones in docs/model-test-plan.md:
 
@@ -26,6 +28,16 @@ phase 2 (report writer)
   non_jobs                    ranked links the answer key calls "neither"
   relevant / not_relevant     ranked postings the answer key marks relevant / not relevant (incl. expired)
   out_tok, capped, prompt_s, gen_s, secs
+
+map (Track C1/C2)
+  json_ok                     pages whose reply parsed (valid JSON, or valid lines with known link tags)
+  entries / kept              entries marked as job openings / kept by code (url on the page, no duplicates)
+  off_page                    job entries dropped because their url is not on the page
+  own_posting                 kept entries that link to one posting (not a listing page)
+  found / findable            labelled postings on the pages read that were kept / that are in the page text
+  rel_found / rel_findable    the same for relevant postings
+  precision                   kept entries that are labelled postings
+  secs, page_secs_avg, page_secs_max, prompt_tok, out_tok
 
     python bench/score.py [--cv profile.json]
 """
@@ -152,6 +164,52 @@ def score_phase2(run: dict, fx: Fixture, cv_text: str) -> dict:
     return row
 
 
+def score_map(run: dict, fx: Fixture) -> dict:
+    from bench.run_map import LINK_RE, posting_url
+
+    pages = run["pages"]
+    postings = fx.postings()
+    labelled_postings = {canonical_url(l["url"]) for l in fx.labels if l["kind"] == "posting"}
+    findable, rel_findable = set(), set()
+    for page in pages:
+        label = fx.label_for(page["url"])
+        for p in (label or {}).get("postings", []):
+            if p.get("in_page_text") is not False and not p.get("expired"):
+                findable.add(canonical_url(p["url"]))
+                if p.get("relevant") is True:
+                    rel_findable.add(canonical_url(p["url"]))
+    off_page = 0
+    for page in pages:
+        allowed = {canonical_url(u) for u in set(LINK_RE.findall(fx.pages.get(page["url"], ""))) | {page["url"]}}
+        off_page += sum(canonical_url(posting_url(str(j.get("url") or ""))) not in allowed
+                        for j in page["jobs"] if j.get("is_job_opening"))
+    kept = {canonical_url(j["url"]) for j in run["compact"]}
+    secs = [p["secs"] for p in pages if p.get("secs") is not None]
+    return {
+        "fixture": run["fixture"],
+        "model": run["model"],
+        "format": run.get("format", "json"),
+        "servers": len(run["servers"]),
+        "schema": int(run["schema"]),
+        "pages": len(pages),
+        "json_ok": sum(p["json_ok"] for p in pages),
+        "entries": sum(bool(j.get("is_job_opening")) for p in pages for j in p["jobs"]),
+        "kept": len(run["compact"]),
+        "off_page": off_page,
+        "own_posting": sum(k in postings or k in labelled_postings for k in kept),
+        "found": len(kept & findable),
+        "findable": len(findable),
+        "rel_found": len(kept & rel_findable),
+        "rel_findable": len(rel_findable),
+        "precision": round(len(kept & (set(postings) | labelled_postings)) / len(kept), 2) if kept else "",
+        "secs": run["wall_secs"],
+        "page_secs_avg": round(sum(secs) / len(secs), 1) if secs else "",
+        "page_secs_max": max(secs) if secs else "",
+        "prompt_tok": sum(p.get("prompt_tokens") or 0 for p in pages),
+        "out_tok": sum(p.get("output_tokens") or 0 for p in pages),
+    }
+
+
 def write_csv(path: str, rows: list[dict]) -> None:
     if not rows:
         return
@@ -174,12 +232,18 @@ def main():
             fixtures[name] = Fixture.load(name, args.cv)
         return fixtures[name]
 
-    for track, scorer in (("phase1", score_phase1), ("phase2", score_phase2)):
+    scorers = {
+        "phase1": lambda run, fx: score_phase1(run, fx),
+        "phase2": lambda run, fx: score_phase2(run, fx, fx.cv_text),
+        "map": lambda run, fx: score_map(run, fx),
+        "phase2c": lambda run, fx: {**score_phase2(run, fx, fx.cv_text), "compact": os.path.basename(run.get("compact") or "")},
+    }
+    for track, scorer in scorers.items():
         rows = []
         for path in sorted(glob.glob(os.path.join(RESULTS_DIR, track, "*", "*.json"))):
             run = json.load(open(path))
-            fx = fixture(run["fixture"])
-            rows.append(scorer(run, fx) if track == "phase1" else scorer(run, fx, fx.cv_text))
+            row = scorer(run, fixture(run["fixture"]))
+            rows.append({"file": os.path.basename(path).removesuffix(".json"), **row})
         write_csv(os.path.join(RESULTS_DIR, f"{track}.csv"), rows)
 
 
