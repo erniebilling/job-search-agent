@@ -75,12 +75,17 @@ async def run(args) -> dict:
     from jobfit import runner
     from jobfit.agent import build_agents
 
+    from bench.code_table import NOTES_INSTRUCTIONS, build_report  # imports jobfit, so after configure_env
+
     fixture = Fixture.load(args.fixture, args.cv)
     overrides = None
     if args.compact:
         map_run = json.load(open(args.compact))
         overrides = compact_pages(map_run)
-        reads = [p["url"] for p in map_run["pages"]] if args.reads == "auto" else pick_reads(fixture, args.reads)
+        # A page the map step found no openings on is not read at all: given
+        # "No job openings were found", the 2B still ranked it (F3, Roblox).
+        with_jobs = {j["page"] for j in map_run["compact"]}
+        reads = [p["url"] for p in map_run["pages"] if p["url"] in with_jobs] if args.reads == "auto" else pick_reads(fixture, args.reads)
     else:
         reads = pick_reads(fixture, args.reads)
     turns: list[dict] = []
@@ -89,6 +94,8 @@ async def run(args) -> dict:
         agents = build_agents()
         handoff_name = agents.search.handoffs[0].tool_name
         agents.search.model = make_scripted_search_model(fixture.meta["query"], reads, turns, handoff_name)
+        if args.code_table:
+            agents.report.instructions = NOTES_INSTRUCTIONS
         agents.report.model = make_timed_model(agents.report.model, args.base_url, turns, "report")
         return agents
 
@@ -99,6 +106,8 @@ async def run(args) -> dict:
     with serve_fixture(fixture, overrides) as server:
         try:
             report, ctx = await runner.run_jobfit_once(fixture.cv_text, fixture.preferences)
+            if args.code_table:
+                report = build_report(report)
         except Exception as exc:
             error = repr(exc)
     report_turns = [t for t in turns if t["role"] == "report"]
@@ -109,6 +118,7 @@ async def run(args) -> dict:
         "base_url": args.base_url,
         "reads_spec": args.reads,
         "compact": args.compact,
+        "code_table": args.code_table,
         "started": started,
         "wall_secs": round(time.time() - t0, 1),
         "error": error,
@@ -129,6 +139,8 @@ def main():
     ap.add_argument("--cv", help="CV text file, or profile JSON with cv_text, for fixtures without their own")
     ap.add_argument("--reads", default="auto")
     ap.add_argument("--compact", metavar="MAPFILE", help="Track C3: serve each page as the jobs a run_map.py run extracted")
+    ap.add_argument("--code-table", action="store_true",
+                    help="the model writes only Job Notes; code builds Best Match and Ranked Jobs (bench/code_table.py)")
     ap.add_argument("--label", help="results file name instead of the model name")
     args = ap.parse_args()
     data = asyncio.run(run(args))
