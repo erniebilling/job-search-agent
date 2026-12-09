@@ -80,19 +80,49 @@ SCHEMA = {
 }
 
 
-LINES_PROMPT = """List each job opening on this page, one per line, in this form:
+LINES_PROMPT = """First decide what kind of page this is, then answer in one of these forms.
+
+If the page lists no job openings (an agency, an article, a closed job, an error or bot check page), write only:
+NONE
+
+If the whole page is about one job opening, write one line and stop:
+ONE | title | company | location
+
+If the page lists several job openings, write LIST, then one line per opening:
+LIST
 LINK | title | company | location
 
-LINK is the tag in the job's link, such as L12, or PAGE if the whole page is about one job.
+LINK is the tag in the job's link, such as L12.
 Write "remote" in the location if the job is remote. Write "not listed" for anything the page does not say.
-If the page lists no job openings (an agency, an article, an error or bot check page), write only NONE.
 
 Page:
 {text}"""
 
-LINES_GRAMMAR = r"""root  ::= "NONE" | line+
-line  ::= tag " | " field " | " field " | " field "\n"
-tag   ::= "PAGE" | "L" [0-9]+
+# The model picks the page kind first. ONE stops after a single line and
+# LIST allows at most 30 lines: the models otherwise repeat lines until
+# max_tokens.
+LINES_GRAMMAR = r"""root  ::= "NONE" | "ONE" rest | "LIST\n" line{1,30}
+line  ::= "L" [0-9]+ rest
+rest  ::= " | " field " | " field " | " field "\n"
+field ::= [^|\n]+
+"""
+
+# A page with this many link tags or fewer is treated as a single posting
+# (or nothing): the model gets only NONE or one ONE line, since it cannot
+# tell a posting from a list itself. F3's postings have 1-3 tags; listing
+# pages have dozens.
+ONE_MAX_TAGS = 5
+
+ONE_PROMPT = """If this page is about one job opening, answer in one line:
+ONE | title | company | location
+
+Write "remote" in the location if the job is remote. Write "not listed" for anything the page does not say.
+If the page has no open job (an agency, an article, a closed job, an error or bot check page), write only NONE.
+
+Page:
+{text}"""
+
+ONE_GRAMMAR = r"""root  ::= "NONE" | "ONE | " field " | " field " | " field "\n"
 field ::= [^|\n]+
 """
 
@@ -126,7 +156,7 @@ def parse_lines(content: str, tags: dict[str, str], page_url: str) -> list[dict]
         if len(parts) != 4 or not parts[0]:
             continue
         tag, title, company, location = parts
-        url = page_url if tag == "PAGE" else tags.get(tag, "")
+        url = page_url if tag == "ONE" else tags.get(tag, "")
         jobs.append({"title": title, "company": company, "location": location,
                      "remote": "remote" in location.lower(), "url": url, "tag": tag, "is_job_opening": True})
     return jobs
@@ -156,7 +186,8 @@ def extract(server: str, model: str, page_url: str, text: str, fmt: str, use_sch
     tags = {}
     if fmt == "lines":
         tagged, tags = tag_links(text)
-        prompt = LINES_PROMPT.format(text=tagged)
+        single = len(tags) <= ONE_MAX_TAGS
+        prompt = (ONE_PROMPT if single else LINES_PROMPT).format(text=tagged)
     else:
         prompt = PROMPT.format(url=page_url, text=text)
     body = {
@@ -169,11 +200,13 @@ def extract(server: str, model: str, page_url: str, text: str, fmt: str, use_sch
     }
     if fmt == "lines":
         if use_schema:
-            body["grammar"] = LINES_GRAMMAR
+            body["grammar"] = ONE_GRAMMAR if single else LINES_GRAMMAR
     elif use_schema:
         body["response_format"] = {"type": "json_schema", "json_schema": {"name": "jobs", "schema": SCHEMA}}
     t0 = time.time()
     rec = {"url": page_url, "server": server}
+    if fmt == "lines":
+        rec["single"] = single
     try:
         r = requests.post(f"{server.rstrip('/')}/v1/chat/completions", json=body, timeout=1800)
         r.raise_for_status()
