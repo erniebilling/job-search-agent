@@ -76,14 +76,29 @@ writers on the compact input produced by the per-page step (Track C).
 
 ## Harness
 
-Build it from the replay scripts used on 2026-12-07 (scripted search model,
-streaming report capture, saved history). Put them in `bench/` in this repo.
+In `bench/`. The scripts import the app's own code, so they run in a pod that
+uses the app's image (`bench/pod.sh`), not on the Mac.
 
-- `bench/record_fixture.py`: run one real search and its reads through openserp, and save everything as JSON.
-- `bench/run_phase1.py MODEL FIXTURE`: the real search agent, with `search_jobs` and `read_job_page` answered from the fixture. Logs the query, the chosen URLs, the number of turns, timings and token counts.
-- `bench/run_phase2.py MODEL FIXTURE [--compact]`: the real report agent on the fixture's frozen history (or on the Track C output). Saves the report, timings and token counts.
-- `bench/run_map.py MODEL FIXTURE --servers URL[,URL...]`: the per-page extraction (Track C), spread across the given servers.
-- `bench/score.py`: the automatic checks below, written to `bench/results.csv`.
+- `bench/record_fixture.py`, `bench/draft_labels.py`: record a fixture through openserp and draft its answer key (done: F1-F3).
+- `bench/fixture.py`: shared code. It answers the app's openserp requests from the fixture, so the real `search_jobs` and `read_job_page` run unchanged. It also logs each model turn: seconds, tokens, tool calls, and llama-server's prompt and generation time from `/metrics`.
+- `bench/run_phase1.py MODEL FIXTURE`: the app's `run_jobfit_once` with the real search model and a stub report writer. Logs the queries as the model wrote them (before `normalize_search_query`), the pages it read, the turns and how its turn ended.
+- `bench/run_phase2.py MODEL FIXTURE [--reads auto|0,1,5|phase1:FILE]`: a scripted search makes the fixture's search and reads a fixed set of pages, then `run_jobfit_once` runs the real report model exactly as production does. Saves the report and its timings.
+- `bench/score.py`: the automatic checks below, written to `bench/results/phase1.csv` and `phase2.csv`.
+- `bench/serve_model.sh start MODEL.gguf | stop | status`: run on pi5-llm-1. Stops production llama-server and serves one test model on port 8091 with production's settings and a 32k context; `stop` restarts production.
+- To do: `bench/run_map.py` and `run_phase2.py --compact` (Track C).
+
+Typical session (Mac, repo root):
+
+```sh
+bench/pod.sh up && bench/pod.sh sync ~/path/to/profile.json   # CV for F1 and F3
+ssh pi5-llm-1.local /opt/models-test/serve_model.sh start gemma-4-E4B-it-Q4_K_M.gguf
+bench/pod.sh run run_phase1.py gemma-4-E4B-it-Q4_K_M F1 --cv profile.json
+bench/pod.sh run score.py --cv profile.json && bench/pod.sh fetch
+ssh pi5-llm-1.local /opt/models-test/serve_model.sh stop
+```
+
+Results (`bench/results/`) hold reports built from the CV, so they are
+git-ignored like the fixtures.
 
 Every run uses temperature 0 and seed 42, as production does. With a fixed
 build and identical input, repeats give the same output, so the variety comes

@@ -226,3 +226,5 @@ jobfit_report.md
 
 # Model test fixtures (docs/model-test-plan.md): hold the candidate's preferences
 bench/fixtures/
+# Bench output: reports built from those fixtures and the CV
+bench/results/

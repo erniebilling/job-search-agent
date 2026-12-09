@@ -1,0 +1,114 @@
+"""Track B: the report writer (phase 2) on a recorded fixture.
+
+A scripted search model makes the fixture's search and reads a fixed set of
+pages through the app's real tools (openserp answered from the fixture), then
+the app's own run_jobfit_once hands the conversation to the real report
+model, exactly as in production: same prompt, same length cap, same heading
+fix and retry. Every report model therefore sees identical input.
+
+Which pages are read (--reads):
+  auto            the first 5 search results that have a recorded page (default)
+  0,1,5,6,9       these result numbers, in this order
+  phase1:FILE     the pages a phase 1 run chose, from its results file
+
+    python bench/run_phase2.py MODEL FIXTURE --base-url http://pi5-llm-1:8091/v1 [--cv profile.json]
+
+Writes bench/results/phase2/<FIXTURE>/<MODEL>.json (and the report next to
+it as .md). Score with score.py.
+"""
+import argparse
+import asyncio
+import datetime
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root, for jobfit and bench
+
+from bench.fixture import (
+    Fixture,
+    configure_env,
+    make_scripted_search_model,
+    make_timed_model,
+    run_context_dump,
+    save_result,
+    serve_fixture,
+)
+
+
+def pick_reads(fixture: Fixture, spec: str) -> list[str]:
+    if spec == "auto":
+        return [r["url"] for r in fixture.results if r["url"] in fixture.pages][:5]
+    if spec.startswith("phase1:"):
+        run = json.load(open(spec.removeprefix("phase1:")))
+        return [r["url"] for r in run["reads"]]
+    return [fixture.results[int(n)]["url"] for n in spec.split(",")]
+
+
+async def run(args) -> dict:
+    configure_env(args.base_url, args.model)
+    from jobfit import runner
+    from jobfit.agent import build_agents
+
+    fixture = Fixture.load(args.fixture, args.cv)
+    reads = pick_reads(fixture, args.reads)
+    turns: list[dict] = []
+
+    def build():
+        agents = build_agents()
+        handoff_name = agents.search.handoffs[0].tool_name
+        agents.search.model = make_scripted_search_model(fixture.meta["query"], reads, turns, handoff_name)
+        agents.report.model = make_timed_model(agents.report.model, args.base_url, turns, "report")
+        return agents
+
+    runner.build_agents = build
+    started = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    t0 = time.time()
+    error = report = ctx = None
+    with serve_fixture(fixture) as server:
+        try:
+            report, ctx = await runner.run_jobfit_once(fixture.cv_text, fixture.preferences)
+        except Exception as exc:
+            error = repr(exc)
+    report_turns = [t for t in turns if t["role"] == "report"]
+    return {
+        "track": "phase2",
+        "model": args.model,
+        "fixture": args.fixture,
+        "base_url": args.base_url,
+        "reads_spec": args.reads,
+        "started": started,
+        "wall_secs": round(time.time() - t0, 1),
+        "error": error,
+        "reads": list(server.reads),
+        "turns": turns,
+        # The model's own text before extract_report tidies it (heading check).
+        "raw_output": report_turns[-1].get("text") if report_turns else None,
+        "report": report,
+        "context": run_context_dump(ctx) if ctx else None,
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("model", help="model name sent to the server (llama-server alias or GGUF name)")
+    ap.add_argument("fixture")
+    ap.add_argument("--base-url", default="http://pi5-llm-1:8091/v1")
+    ap.add_argument("--cv", help="CV text file, or profile JSON with cv_text, for fixtures without their own")
+    ap.add_argument("--reads", default="auto")
+    ap.add_argument("--label", help="results file name instead of the model name")
+    args = ap.parse_args()
+    data = asyncio.run(run(args))
+    path = save_result("phase2", args.fixture, args.label or args.model, data)
+    if data["report"]:
+        with open(path.removesuffix(".json") + ".md", "w") as f:
+            f.write(data["report"])
+    last = next((t for t in reversed(data["turns"]) if t["role"] == "report"), {})
+    print(f"{args.model} {args.fixture}: {'error ' + data['error'] if data['error'] else 'report'} in {data['wall_secs']}s, "
+          f"{last.get('input_tokens')} prompt / {last.get('output_tokens')} output tokens, server {last.get('server')}")
+    print(f"saved {path}")
+
+
+if __name__ == "__main__":
+    main()
