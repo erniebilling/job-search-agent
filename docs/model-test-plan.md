@@ -65,7 +65,7 @@ writers on the compact input produced by the per-page step (Track C).
    - Does it stop on its own?
 3. **Frozen inputs (fixtures).** Sites now block repeated page fetches, and live search results change from hour to hour. A fair comparison needs identical inputs. Record 3 fixture cases once, each holding the profile, the search results JSON and the 5 page texts:
    - F1: the current profile (senior graphic/brand designer, Bend OR or remote US), from a fresh search.
-   - F2: the app's `DEFAULT_PREFERENCES` (remote AI/technical writer).
+   - F2: the app's `DEFAULT_PREFERENCES` (remote AI/technical writer). This checks that a model is not only good at design searches, on a different mix of pages (LinkedIn job cards as well as Indeed). Its CV is a made-up technical writer CV (`cv.md` in the fixture) with a deliberate mix of strong and weak fits, since the user's own CV is for design roles.
    - F3: a profile whose pages are mostly single job postings rather than listing pages, to check that the pipeline does not only work on listing pages.
 
    For each fixture, label by hand which search results are job postings, job listing pages, or neither (agencies, articles). Also label the individual postings (title, company, URL) visible on each page. These labels are the answer key.

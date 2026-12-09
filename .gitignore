@@ -223,3 +223,6 @@ __marimo__/
 .streamlit/secrets.toml
 *.pdf
 jobfit_report.md
+
+# Model test fixtures (docs/model-test-plan.md): hold the candidate's preferences
+bench/fixtures/
