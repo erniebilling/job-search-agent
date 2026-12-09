@@ -153,6 +153,7 @@ def score_phase2(run: dict, fx: Fixture, cv_text: str) -> dict:
         unverified=sum(not c.verified for c in checks),
         non_jobs=sum(k in neither for k in ranked_keys),
         relevant=sum(postings.get(k, {}).get("relevant") is True for k in ranked_keys),
+        **ranking_scores(ranked, postings),
         not_relevant=sum(postings.get(k, {}).get("relevant") is False for k in ranked_keys),
         out_tok=last.get("output_tokens"),
         capped=int((last.get("output_tokens") or 0) >= REPORT_MAX_TOKENS),
@@ -162,6 +163,21 @@ def score_phase2(run: dict, fx: Fixture, cv_text: str) -> dict:
         secs=run["wall_secs"],
     )
     return row
+
+
+def ranking_scores(ranked: list[dict], postings: dict) -> dict:
+    """How well the fit scores agree with the labels (meaningful on gold input).
+    rank_auc: share of (relevant, not relevant) pairs where the relevant job
+    scored higher, ties counting half. decisions_ok: share of labelled jobs
+    whose apply decision matches (relevant: Apply or Maybe; not: Do not apply)."""
+    scored = [(postings[canonical_url(e["url"])]["relevant"], e["fit_score"] or 0, e["apply_decision"] or "")
+              for e in ranked if postings.get(canonical_url(e["url"]), {}).get("relevant") in (True, False)]
+    rel = [s for r, s, _ in scored if r]
+    irr = [s for r, s, _ in scored if not r]
+    pairs = [(a > b) + 0.5 * (a == b) for a in rel for b in irr]
+    ok = [(d.strip().lower() != "do not apply") == r for r, _, d in scored]
+    return {"rank_auc": round(sum(pairs) / len(pairs), 2) if pairs else "",
+            "decisions_ok": f"{sum(ok)}/{len(ok)}" if ok else ""}
 
 
 def score_map(run: dict, fx: Fixture) -> dict:
@@ -242,6 +258,8 @@ def main():
         rows = []
         for path in sorted(glob.glob(os.path.join(RESULTS_DIR, track, "*", "*.json"))):
             run = json.load(open(path))
+            if run.get("track") == "gold":
+                continue  # gold_compact.py input, not a model run
             row = scorer(run, fixture(run["fixture"]))
             rows.append({"file": os.path.basename(path).removesuffix(".json"), **row})
         write_csv(os.path.join(RESULTS_DIR, f"{track}.csv"), rows)

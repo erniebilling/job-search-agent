@@ -126,6 +126,43 @@ ONE_GRAMMAR = r"""root  ::= "NONE" | "ONE | " field " | " field " | " field "\n"
 field ::= [^|\n]+
 """
 
+# A page whose title names a list of jobs is never treated as a single
+# posting, however few links it has (F3: Twine's board has 3 link tags).
+# Only the title's first part counts: "Senior Brand Designer at IONOS -
+# UX Jobs" is a posting on a site called UX Jobs.
+_LIST_TITLE_RE = re.compile(r"\b(jobs|careers|openings|vacancies|positions)\b", re.I)
+_TITLE_SPLIT_RE = re.compile(r"\s+[|\u2014\u2013-]\s+")
+
+
+def is_list_title(title: str) -> bool:
+    return bool(_LIST_TITLE_RE.search(_TITLE_SPLIT_RE.split(title or "")[0]))
+
+
+# Work arrangement read from a single posting's text by code: the 2B called
+# IONOS remote although its page never says so. Onsite wording wins, since
+# postings mention a "remote-first culture" more loosely than "onsite role".
+_ONSITE_RE = re.compile(r"\b(on-?site|in[- ]office|in person|relocat\w*)\b", re.I)
+_HYBRID_RE = re.compile(r"\bhybrid\b", re.I)
+# No leading \b: Indeed runs company and location together ("HovercraftRemote").
+_REMOTE_RE = re.compile(r"remote(?!ly)", re.I)
+
+
+def work_arrangement(text: str) -> str:
+    if _ONSITE_RE.search(text):
+        return "onsite"
+    if _HYBRID_RE.search(text):
+        return "hybrid"
+    if _REMOTE_RE.search(text):
+        return "remote"
+    return "not stated"
+
+
+def strip_remote(location: str) -> str:
+    """The model's location minus its own remote claims; code says that."""
+    loc = re.sub(r"\(?\b(remote|not listed)\b\)?", "", location or "", flags=re.I)
+    return re.sub(r"\s{2,}", " ", loc).strip(" ,;") or "not listed"
+
+
 _IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _TAGGABLE_LINK_RE = re.compile(r"\]\((https?://[^)\s]+)\)")
 _AUTOLINK_RE = re.compile(r"<(https?://[^>\s]+)>")
@@ -181,12 +218,13 @@ def posting_url(url: str) -> str:
     return url
 
 
-def extract(server: str, model: str, page_url: str, text: str, fmt: str, use_schema: bool, max_tokens: int) -> dict:
+def extract(server: str, model: str, page_url: str, text: str, fmt: str, use_schema: bool, max_tokens: int,
+            title: str = "") -> dict:
     text = text[:MAX_PAGE_CHARS]  # cut the raw page first, so both formats see the same content
     tags = {}
     if fmt == "lines":
         tagged, tags = tag_links(text)
-        single = len(tags) <= ONE_MAX_TAGS
+        single = len(tags) <= ONE_MAX_TAGS and not is_list_title(title)
         prompt = (ONE_PROMPT if single else LINES_PROMPT).format(text=tagged)
     else:
         prompt = PROMPT.format(url=page_url, text=text)
@@ -228,6 +266,13 @@ def extract(server: str, model: str, page_url: str, text: str, fmt: str, use_sch
     )
     if fmt == "lines":
         jobs = parse_lines(content, tags, page_url)
+        for job in jobs:
+            if single:
+                job["work"] = work_arrangement(text)
+                job["location"] = strip_remote(job["location"])
+            else:
+                job["work"] = "remote" if job["remote"] else "not stated"
+            job["remote"] = job["work"] == "remote"
         ok = content.strip() == "NONE" or (bool(jobs) and all(j["url"] for j in jobs))
         rec.update(json_ok=ok, jobs=jobs, tags=len(tags))
         if not ok:
@@ -259,7 +304,7 @@ def compact(pages: list[dict], fixture: Fixture) -> list[dict]:
             if key not in allowed or key in seen:
                 continue
             seen.add(key)
-            out.append({**{k: job.get(k) for k in ("title", "company", "location", "remote")}, "url": url, "page": page["url"]})
+            out.append({**{k: job.get(k) for k in ("title", "company", "location", "remote", "work")}, "url": url, "page": page["url"]})
     return out
 
 
@@ -267,6 +312,7 @@ def run(args) -> dict:
     fixture = Fixture.load(args.fixture, need_cv=False)  # the map step never sees the CV
     urls = pick_pages(fixture, args.reads)
     servers = [s.strip() for s in args.servers.split(",") if s.strip()]
+    titles = {r["url"]: r.get("title", "") for r in fixture.results}
     work = queue.Queue()
     for n, url in enumerate(urls):
         work.put((n, url))
@@ -278,7 +324,8 @@ def run(args) -> dict:
                 n, url = work.get_nowait()
             except queue.Empty:
                 return
-            rec = extract(server, args.model, url, fixture.pages[url], args.format, not args.no_schema, args.max_tokens)
+            rec = extract(server, args.model, url, fixture.pages[url], args.format, not args.no_schema, args.max_tokens,
+                          titles.get(url, ""))
             results[n] = rec
             print(f"  {time.strftime('%T')} page {n} {rec['secs']:>6}s {'ok ' if rec['json_ok'] else 'BAD'} "
                   f"{len(rec['jobs']):2d} jobs  {server}  {url[:70]}", flush=True)

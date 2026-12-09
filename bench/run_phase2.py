@@ -54,11 +54,39 @@ def compact_pages(map_run: dict) -> dict[str, str]:
             continue
         lines = ["Job openings found on this page:", ""]
         for j in jobs:
-            remote = "yes" if j.get("remote") else "no"
+            work = j.get("work") or ("remote" if j.get("remote") else "not stated")
             lines.append(f"- [{j.get('title') or 'Untitled'}]({j['url']}): {j.get('company') or 'company not listed'}; "
-                         f"{j.get('location') or 'location not listed'}; remote: {remote}")
+                         + ("" if j.get("location", "") is None else f"location: {j.get('location') or 'not listed'}; ")
+                         + f"work arrangement: {work}"
+                         + (f"\n  From the page: {j['details']}" if j.get("details") else ""))
         out[url] = "\n".join(lines)
     return out
+
+
+# Report rules that do not fit compact input: the map step already decided
+# which pages hold openings, and backfilling from search results made the
+# 4B list a Google bot-check result as a Google job (F3).
+_BACKFILL_RULES = [
+    "- Include at least 5 jobs in Job Notes if search results contain at least 5 usable job openings.\n"
+    "  Fewer is fine; never pad the list with results that are not job openings.\n",
+    "- If fewer than 5 pages were scraped, fill the remaining entries directly from search_jobs results\n"
+    "  that are clearly job openings.\n",
+]
+_COMPACT_RULE = (
+    "- Only the job openings listed on the pages you read can go in Job Notes; never make an entry\n"
+    "  from a search result alone.\n"
+    "- Each job's work arrangement (remote, hybrid, onsite or not stated) was read from its page by\n"
+    "  code: take it as given. Never call a job remote unless its work arrangement is remote.\n"
+)
+
+
+def compact_instructions(text: str) -> str:
+    for rule in _BACKFILL_RULES:
+        variant = rule if rule in text else rule.replace("Job Notes", "Ranked Jobs and Job Notes")
+        assert variant in text, variant
+        text = text.replace(variant, "")
+    backfill_detail = next(l for l in text.splitlines(keepends=True) if l.startswith("- For a backfilled entry"))
+    return text.replace(backfill_detail, _COMPACT_RULE)
 
 
 def pick_reads(fixture: Fixture, spec: str) -> list[str]:
@@ -96,6 +124,8 @@ async def run(args) -> dict:
         agents.search.model = make_scripted_search_model(fixture.meta["query"], reads, turns, handoff_name)
         if args.code_table:
             agents.report.instructions = NOTES_INSTRUCTIONS
+        if args.compact:
+            agents.report.instructions = compact_instructions(agents.report.instructions)
         agents.report.model = make_timed_model(agents.report.model, args.base_url, turns, "report")
         return agents
 

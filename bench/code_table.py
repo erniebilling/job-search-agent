@@ -123,8 +123,11 @@ def build_report(text: str) -> str:
              "## Ranked Jobs", "",
              "| Rank | Role | Company | Apply? | Fit | Link |",
              "| --- | --- | --- | --- | --- | --- |"]
+    def cell(text):
+        return str(text).replace("|", "/")
+
     for i, n in enumerate(notes, 1):
-        parts.append(f"| {i} | {n['role']} | {n['company']} | {n['apply'] or 'Maybe'} | {n['fit']}/100 | "
+        parts.append(f"| {i} | {cell(n['role'])} | {cell(n['company'])} | {cell(n['apply'] or 'Maybe')} | {n['fit']}/100 | "
                      f"[Apply here]({n['link'] or ''}) |")
     parts += ["", "## Job Notes", ""]
     for i, n in enumerate(notes, 1):
