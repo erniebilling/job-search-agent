@@ -86,7 +86,11 @@ uses the app's image (`bench/pod.sh`), not on the Mac.
 - `bench/run_map.py MODEL FIXTURE --servers URL[,URL...]`: Track C1/C2. One request per page, spread over the servers (one at a time each). The JSON is constrained to a schema by llama-server (`--no-schema` to test without). Code then keeps job openings whose url is on their page, rewrites Indeed job-key links to the posting (`viewjob?jk=`), and drops duplicates: that list is the compact input.
 - `bench/run_phase2.py MODEL FIXTURE --compact MAPFILE`: Track C3. As phase 2, but each page read returns the map step's job list for that page (Markdown links, so the app's link and grounding checks still apply).
 - `bench/llm-pods.yaml`: Track C2's extra servers, one Qwen3.5-2B pod per Pi 5 node (`kubectl -n jobfit scale deploy/bench-llm --replicas=N`; `bench/pod.sh servers` lists their urls).
-- `bench/score.py`: the automatic checks below, one CSV per track in `bench/results/`: `phase1.csv`, `phase2.csv`, `map.csv`, `phase2c.csv`.
+- `bench/score.py`: the automatic checks below, one CSV per track in `bench/results/`: `phase1.csv`, `phase2.csv`, `map.csv`, `phase2c.csv`, `scoring.csv`. Report runs also get `rank_auc` (the share of relevant / not-relevant pairs where the relevant job ranks higher: 1.0 perfect, 0.5 chance) and `decisions_ok` (relevant jobs get Apply or Maybe, others Do not apply).
+- `bench/code_table.py`: with `run_phase2.py --code-table`, the model writes only Job Notes and Rejected Jobs; code builds Best Match and Ranked Jobs from the notes, sorted by fit score.
+- `bench/gold_compact.py FIXTURE [--seed N]`: a compact input built from the answer key instead of a model: 12 labelled postings (up to half not relevant) from up to 5 pages, each with its real title, company, link, a page excerpt and a work arrangement read by code. Seed 1 writes `gold.json`, other seeds `gold-sN.json`. This tests the report writer's judgement without extraction errors.
+- `bench/run_scoring.py MODEL FIXTURE --compact MAPFILE`: per-job scoring. One grammar-constrained request per job (why, concern, fit, decision, angle); code builds the whole report. `--compare` adds one request that ranks all jobs side by side; `--code-decisions` takes the decision from the job title (below); `--rebuild RUNFILE --label L` reapplies code decisions to a saved run without a model.
+- `bench/title_match.py`: Apply / Do not apply / unknown from a job title and the preferences. `bench/rescore_decisions.py [--detail]` compares model and code decisions on saved runs.
 - `bench/serve_model.sh start MODEL.gguf | stop | status`: run on pi5-llm-1. Stops production llama-server and serves one test model on port 8091 with production's settings and a 32k context; `stop` restarts production.
 
 Typical session (Mac, repo root):
@@ -174,6 +178,95 @@ C3. Report on compact input:
 - Input: the best C1 extraction output for each fixture.
 - The same automatic checks and 1-5 human score as Track B, which allows a direct comparison of raw versus compact input.
 - Runs: 6 models x 3 fixtures = 18 runs.
+
+## Findings: Track C and report judgement (2026-12-08 to 2026-12-10)
+
+### C1: extraction
+
+- **JSON output was replaced by a line format** (`NONE`, `ONE | title | company | location`, or `LIST` and one `L<tag> | title | company | location` line per job), constrained by a grammar. It is shorter to write and always parses.
+- **Listing pages fail with both small models.** On F1's Indeed, LinkedIn and job-board pages the 2B and 4B both:
+  - repeat lines until the token cap (about 5 minutes a page);
+  - treat skill tags and page chrome as jobs;
+  - shift columns, and give one link to many rows.
+  
+  Both are far below the 90% bar in Deciding. `bench/draft_labels.py` already reads Indeed and LinkedIn listings with code and no mistakes.
+- **Single postings and dead pages work if code picks the grammar.** Asking the model to choose the page kind did not help: it chose `LIST` for every posting. What worked:
+  - a page with at most 5 link tags, whose title does not read like a list ("jobs", "careers", "openings"), gets a grammar that allows only `NONE` or one `ONE` line;
+  - every other page gets the `LIST` grammar, capped at 30 lines.
+  
+  On F3 the 2B then found 4 of the 4 labelled postings, with precision 0.67, in about 81 s for 5 pages (5-30 s a page). It answered `NONE` correctly on every dead or empty page.
+- **The models misreport remote work**, for example "Karlsruhe, Germany (remote)" for an onsite job. Code now reads the work arrangement from a posting's page text (onsite wording wins over remote) and removes the model's own "remote" claims from the location.
+- The 4B was slower than the 2B and no more accurate.
+
+### C2: parallel pods
+
+Not run. Parallelism only spreads the cost of an extraction step that does not work on listing pages; `bench/llm-pods.yaml` was not deployed.
+
+### C3: report on compact input (F3)
+
+| Setup (Qwen3.5-2B unless noted) | Time | Result |
+| --- | --- | --- |
+| Full pages (Track B) | 595 s | Missed ShopMy, the only relevant job; ranked 2 non-jobs |
+| Compact input | 81 s extraction + 444 s report | ShopMy is Best Match; all links point at postings; contradictory scores; ranked an expired job |
+| Compact input, NONE pages dropped, code-built tables | 81 s + about 300-340 s | Well-formed report; still misjudged fit (rated an onsite job in Germany as remote) |
+| Same, Qwen3.5-4B writing | about twice as long | Tidier notes, but made up a job from a search result and scored Twine's board page highest |
+
+Compact input and code-built tables fix the report's structure. What is left is the model's judgement of fit.
+
+### Report judgement on gold input (F1, F2)
+
+**Whole report, one sample of 12 jobs per fixture:**
+
+| Model | F1 rank_auc | F2 rank_auc | Decisions right | Jobs covered | Time per report |
+| --- | --- | --- | --- | --- | --- |
+| Qwen3.5-2B | 0.83 | 0.67 | 9/14 | 4 and 10 of 12, cut off at 3,000 tokens | 10-11 min |
+| Qwen3.5-4B | – | 0.33 | 8/10 | 5 of 12 | 16 min |
+| Gemma 4 E4B | 1.0 | 1.0 | 8/15, never says Do not apply | 8 and 7 of 12 | 14-20 min |
+| Qwen3.5-9B | 1.0 | 0.64 | 11/15, strict | 5 and 10 of 12 | 25-27 min |
+
+No model listed all 12 jobs. That led to per-job scoring, where every job gets a note by design.
+
+**Per-job scoring (Gemma 4 E4B):**
+- One request per job: about 30 s and 95 output tokens each, about 8 minutes for 12 jobs.
+- llama-server's prompt cache works for Gemma: after the first job it reads only 40-80 new tokens. For the 2B it re-reads about 500.
+- Judged one at a time, Gemma's scores bunch together, and it almost never says Do not apply.
+
+**Noise: three gold samples (seeds 1-3) per fixture, Gemma 4 E4B:**
+
+| Setup | F1 rank_auc (average) | F2 rank_auc (average) | Decisions right F1 / F2 |
+| --- | --- | --- | --- |
+| Whole report | 1.0 / 1.0 / 0.53 (0.84) | 1.0 / 0.78 / 0.83 (0.87) | 14/23, 15/29 |
+| Per-job scores | 0.80 / 0.95 / 0.89 (0.88) | 0.56 / 0.83 / 0.62 (0.67) | – |
+| Per-job + comparison step | 0.88 / 1.0 / 0.97 (0.95) | 0.58 / 0.69 / 0.25 (0.51) | 26/36, 17/36 |
+| **Per-job + three tiers from the title** | 0.84 / 1.0 / 0.94 (0.93) | 0.50 / 1.0 / 0.67 (0.72) | 30/36, 18/36 |
+
+- **One setup can score anywhere from 0.53 to 1.0 depending only on which 12 jobs are sampled.** Small prompt changes moved scores by 0.06-0.16. A real difference between setups would need about 10 samples each.
+- **F1's three samples share 8-9 of their 12 jobs,** because F1 has only 4 not-relevant postings, so they count as about one test. F2's samples share 2-3.
+- **The comparison step did worse on F2 than the per-job scores in all three samples,** once below chance.
+- **No model makes reliable apply decisions.** Gemma's are right about 50-70% of the time however it is asked.
+
+**Apply decisions from the job title** (`bench/title_match.py`):
+- The role noun the preferences name, with every word in front of it found in the preferences → Apply.
+- The same role noun with another discipline ("Senior Product Designer" for a brand designer) → Do not apply.
+- A role the rule does not recognise → Maybe.
+- Jobs are ordered by tier, then by Gemma's per-job fit score.
+
+Results of the title rule:
+- **Apply was right every time** in all six runs.
+- **Do not apply is wrong for relevant titles that use other words:** "Visual Designer", "Print & Textile Designer", "Technical Communications Writer", "Technical Content Developer".
+- **On F2, 7-9 of 12 jobs land in Maybe.** Writing roles named "Author", "Editor" or "Developer Advocate" don't match "writer".
+- The rule was written after seeing these titles. It needs checking on a fixture with a different job search.
+
+### Where this points
+
+- **Extraction:** code for Indeed and LinkedIn listing pages; the 2B, with code choosing the grammar, for single postings and dead pages.
+- **Report:** Gemma 4 E4B per-job scoring on the compact list. Code does the rest: the decision tier from the title, the order (tier, then fit score), and the whole report. No comparison step.
+  - About 8 minutes of model time per 12 jobs, plus extraction.
+  - Gemma does not fit on an 8 GB cluster node, so this runs on pi5-llm-1.
+- **Still open:**
+  - a third fixture with a different job search, to test the title rule;
+  - code extraction for listing pages wired into the pipeline;
+  - the human 1-5 scores.
 
 ## Deciding
 
