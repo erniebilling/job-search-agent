@@ -180,6 +180,25 @@ def ranking_scores(ranked: list[dict], postings: dict) -> dict:
             "decisions_ok": f"{sum(ok)}/{len(ok)}" if ok else ""}
 
 
+def score_scoring(run: dict, fx: Fixture) -> dict:
+    """run_scoring.py: one request per job, report built by code."""
+    answers = run["answers"]
+    ranked = [{"url": a["url"], "fit_score": a["fit"], "apply_decision": a["decision"]} for a in answers]
+    reads = [a["prompt_read"] for a in answers[1:] if a.get("prompt_read") is not None]
+    return {
+        "fixture": run["fixture"], "model": run["model"], "compact": os.path.basename(run["compact"]),
+        "jobs": len(answers),
+        "parsed": sum(a["fit"] is not None and bool(a["decision"]) for a in answers),
+        **ranking_scores(ranked, fx.postings()),
+        "do_not_apply": sum(a["decision"] == "Do not apply" for a in answers),
+        "secs": run["wall_secs"],
+        "job_secs_avg": round(sum(a["secs"] for a in answers) / len(answers), 1),
+        "first_prompt_read": answers[0].get("prompt_read"),
+        "later_prompt_read_avg": round(sum(reads) / len(reads)) if reads else "",
+        "out_tok_avg": round(sum(a["output_tokens"] or 0 for a in answers) / len(answers)),
+    }
+
+
 def score_map(run: dict, fx: Fixture) -> dict:
     from bench.run_map import LINK_RE, posting_url
 
@@ -252,6 +271,7 @@ def main():
         "phase1": lambda run, fx: score_phase1(run, fx),
         "phase2": lambda run, fx: score_phase2(run, fx, fx.cv_text),
         "map": lambda run, fx: score_map(run, fx),
+        "scoring": lambda run, fx: score_scoring(run, fx),
         "phase2c": lambda run, fx: {**score_phase2(run, fx, fx.cv_text), "compact": os.path.basename(run.get("compact") or "")},
     }
     for track, scorer in scorers.items():
