@@ -109,7 +109,8 @@ def main():
     args = ap.parse_args()
     fx = Fixture.load(args.fixture, need_cv=False)
     run = build(fx, args.size, args.seed)
-    out = os.path.join(RESULTS_DIR, "map", args.fixture, "gold.json")
+    name = "gold.json" if args.seed == SEED else f"gold-s{args.seed}.json"
+    out = os.path.join(RESULTS_DIR, "map", args.fixture, name)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     json.dump(run, open(out, "w"), indent=1)
     rel = sum(c["relevant"] for c in run["compact"])
