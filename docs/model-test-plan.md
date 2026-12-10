@@ -67,6 +67,7 @@ writers on the compact input produced by the per-page step (Track C).
    - F1: the current profile (senior graphic/brand designer, Bend OR or remote US), from a fresh search.
    - F2: the app's `DEFAULT_PREFERENCES` (remote AI/technical writer). This checks that a model is not only good at design searches, on a different mix of pages (LinkedIn job cards as well as Indeed). Its CV is a made-up technical writer CV (`cv.md` in the fixture) with a deliberate mix of strong and weak fits, since the user's own CV is for design roles.
    - F3: a profile whose pages are mostly single job postings rather than listing pages, to check that the pipeline does not only work on listing pages.
+   - F4 (added 2026-12-10): "remote data analyst jobs", with a made-up data analyst CV (healthcare claims and SaaS BI, Columbus OH) and preferences for remote data or BI analyst roles. Recorded to test the title rule on a job search it was not written for. Its labels give a reason (`note`) for every posting marked not relevant.
 
    For each fixture, label by hand which search results are job postings, job listing pages, or neither (agencies, articles). Also label the individual postings (title, company, URL) visible on each page. These labels are the answer key.
 4. **Protect production.** pi5-llm-1 serves the real runs (every 4 hours, at 00:00, 04:00, ... 20:00 cluster time, about 15 minutes each).
@@ -90,7 +91,7 @@ uses the app's image (`bench/pod.sh`), not on the Mac.
 - `bench/code_table.py`: with `run_phase2.py --code-table`, the model writes only Job Notes and Rejected Jobs; code builds Best Match and Ranked Jobs from the notes, sorted by fit score.
 - `bench/gold_compact.py FIXTURE [--seed N]`: a compact input built from the answer key instead of a model: 12 labelled postings (up to half not relevant) from up to 5 pages, each with its real title, company, link, a page excerpt and a work arrangement read by code. Seed 1 writes `gold.json`, other seeds `gold-sN.json`. This tests the report writer's judgement without extraction errors.
 - `bench/run_scoring.py MODEL FIXTURE --compact MAPFILE`: per-job scoring. One grammar-constrained request per job (why, concern, fit, decision, angle); code builds the whole report. `--compare` adds one request that ranks all jobs side by side; `--code-decisions` takes the decision from the job title (below); `--rebuild RUNFILE --label L` reapplies code decisions to a saved run without a model.
-- `bench/title_match.py`: Apply / Do not apply / unknown from a job title and the preferences. `bench/rescore_decisions.py [--detail]` compares model and code decisions on saved runs.
+- `bench/title_match.py`: Apply / Do not apply / unknown from a job title and the preferences. `bench/detail_checks.py`: stated reasons to skip a job, read from its details (remote only in another state, part time, freelance, junior or level I for a senior candidate, a required clearance). `bench/rescore_decisions.py [--runs SUBSTRING] [--detail]` compares the model's decisions, the title rule and both with the detail checks on saved runs, with a total per fixture.
 - `bench/serve_model.sh start MODEL.gguf | stop | status`: run on pi5-llm-1. Stops production llama-server and serves one test model on port 8091 with production's settings and a 32k context; `stop` restarts production.
 
 Typical session (Mac, repo root):
@@ -255,17 +256,74 @@ Results of the title rule:
 - **Apply was right every time** in all six runs.
 - **Do not apply is wrong for relevant titles that use other words:** "Visual Designer", "Print & Textile Designer", "Technical Communications Writer", "Technical Content Developer".
 - **On F2, 7-9 of 12 jobs land in Maybe.** Writing roles named "Author", "Editor" or "Developer Advocate" don't match "writer".
-- The rule was written after seeing these titles. It needs checking on a fixture with a different job search.
+- The rule was written after seeing these titles. F4 tests it on a different job search (below).
+
+### F4: the title rule on a different job search
+
+F4's pages are 2 Indeed pages and 1 LinkedIn page (71 postings, 68 distinct); the other job boards have no postings in their text. Of the 68, 19 are labelled not relevant:
+
+- likely clearance at a defense or government contractor (8; inferred from the employer, not stated);
+- remote only in another state (4);
+- junior, level I or part time (4);
+- another specialty: Workday systems, ML accuracy, academic research, business requirements (4).
+
+**The title rule on all 68 postings:**
+
+| | Relevant | Not relevant |
+| --- | --- | --- |
+| Rule says Apply | 40 | 18 |
+| Rule says Do not apply | 9 | 1 |
+
+- Apply is no longer always right. The not-relevant jobs are mostly titled "Data Analyst", like the relevant ones.
+- Do not apply is mostly wrong. Healthcare titles ("Pharmacy Data Analyst", "Utilization Management Data Analyst") use words the preferences do not contain, so the rule reads them as another discipline.
+
+The rule works only when titles separate good jobs from bad ones, as brand and product designers do in F1.
+
+**Gemma 4 E4B per-job scoring on three F4 gold samples** (12 jobs, 6 relevant, about 6.5 minutes each):
+
+| | Seed 1 | Seed 2 | Seed 3 | Average or total |
+| --- | --- | --- | --- | --- |
+| rank_auc, Gemma's fit score | 0.83 | 0.72 | 0.64 | 0.73 |
+| rank_auc, tier then fit | 0.83 | 0.58 | 0.64 | 0.68 |
+| Gemma's decisions right | 6/12 | 6/12 | 6/12 | 18/36 |
+| Title-rule decisions right | 6/12 | 5/12 | 5/12 | 16/36 |
+
+Gemma said Do not apply to none of the 36 jobs. Both it and the title rule score at the base rate: the reasons these jobs are wrong are mostly not in the input. LinkedIn cards give only title, company and city. Where Indeed's snippet does state a reason ("Remote in California", part time at $20-30k), Gemma did not act on it.
+
+### Detail checks
+
+`bench/detail_checks.py` reads only what a posting states outright, so it can say no but never yes. Apply decisions right, three Gemma per-job samples per fixture:
+
+| | F1 | F2 | F4 |
+| --- | --- | --- | --- |
+| Gemma's own decision | 24/36 | 18/36 | 18/36 |
+| Title rule, two tiers | 30/36 | 26/36 | 16/36 |
+| Title rule, three tiers | 30/36 | 18/36 | 16/36 |
+| Gemma + detail checks | 24/36 | 21/36 | 24/36 |
+| Three tiers + detail checks | 30/36 | 21/36 | 22/36 |
+
+- **No false alarms.** Across every job in the gold samples (44 relevant), no check fired on a relevant job. F1's "Remote in Oregon" jobs pass, because the candidate is in Oregon.
+- **They catch few bad jobs:**
+  - 0 of F1's 4;
+  - 2 of F2's 13 (freelance AI trainer jobs);
+  - 4 of F4's 13 (another state twice, part time, level I).
+- **Most remaining mistakes need more input or judgement.** Clearance jobs that are only LinkedIn cards have no wording to read, and a job in a different specialty can't be matched by a pattern.
 
 ### Where this points
 
 - **Extraction:** code for Indeed and LinkedIn listing pages; the 2B, with code choosing the grammar, for single postings and dead pages.
-- **Report:** Gemma 4 E4B per-job scoring on the compact list. Code does the rest: the decision tier from the title, the order (tier, then fit score), and the whole report. No comparison step.
-  - About 8 minutes of model time per 12 jobs, plus extraction.
+- **Report:** Gemma 4 E4B per-job scoring on the compact list, with code building the whole report. No comparison step.
+  - About 7-8 minutes of model time per 12 jobs, plus extraction.
   - Gemma does not fit on an 8 GB cluster node, so this runs on pi5-llm-1.
+- **Order:** by Gemma's per-job fit score. Its rank_auc averaged 0.88 (F1), 0.67 (F2) and 0.73 (F4), better than chance on all three.
+- **Decisions:** no tested setup is reliable on its own; the best on each fixture still gets 20-33% wrong.
+  - The detail checks are a safe override for any setup.
+  - The title rule should not be adopted: it helps on F1 and F2 but hurts on F4.
+  - A cheaper alternative: present a ranked shortlist with flags from the detail checks ("Remote in California only"), rather than an Apply / Do not apply verdict.
 - **Still open:**
-  - a third fixture with a different job search, to test the title rule;
+  - fetching LinkedIn posting pages, so a decision can see the job's details (costs page reads, limited to 5 per run);
   - code extraction for listing pages wired into the pipeline;
+  - a review of F4's labels;
   - the human 1-5 scores.
 
 ## Deciding
