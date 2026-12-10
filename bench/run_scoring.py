@@ -28,6 +28,7 @@ import requests
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root, for jobfit and bench
 
 from bench.fixture import RESULTS_DIR, Fixture
+from bench.title_match import match
 
 # The CV and preferences come first in both steps' prompts, so llama-server
 # reuses that cached prefix across every request of a run.
@@ -164,6 +165,25 @@ def compare(base_url: str, model: str, head: str, answers: list[dict]) -> dict:
             "prompt_read": timings.get("prompt_n"), "output_tokens": resp.get("usage", {}).get("completion_tokens")}
 
 
+TIER_ORDER = {"Apply": 0, "Maybe": 1, "Do not apply": 2}
+TIER_FOR_MATCH = {"match": "Apply", "unknown": "Maybe", "conflict": "Do not apply"}
+
+
+def code_decisions(answers: list[dict], preferences: str) -> None:
+    """Three tiers from the job title (bench/title_match.py): the role the
+    preferences name is Apply, another discipline of that role is Do not
+    apply, and a role code doesn't recognise is Maybe. Within a tier, jobs
+    are ordered by the model's per-job fit score. The model's own decision
+    is kept as model_decision."""
+    for a in answers:
+        a.setdefault("model_decision", a["decision"])
+        a["title_match"] = match(a["title"], preferences)
+        a["decision"] = TIER_FOR_MATCH[a["title_match"]]
+    order = sorted(answers, key=lambda a: (TIER_ORDER[a["decision"]], -(a["fit"] or 0)))
+    for rank, a in enumerate(order, 1):
+        a["rank"] = rank
+
+
 def build_report(answers: list[dict]) -> str:
     def cell(text):
         return str(text).replace("|", "/")
@@ -199,8 +219,14 @@ def main():
     ap.add_argument("--max-tokens", type=int, default=400)
     ap.add_argument("--compare", action="store_true",
                     help="after the per-job answers, one request ranks all jobs side by side and picks those to apply to")
+    ap.add_argument("--code-decisions", action="store_true",
+                    help="take the apply decision and the tier order from the job title, not the model")
+    ap.add_argument("--rebuild", metavar="RUNFILE",
+                    help="no model requests: apply --code-decisions to a saved run's answers and save it under --label")
     ap.add_argument("--label")
     args = ap.parse_args()
+    if args.rebuild:
+        return rebuild(args)
 
     from jobfit.runner import expand_state_abbreviations
 
@@ -226,16 +252,40 @@ def main():
             a["decision"] = "Apply" if n in comparison["apply"] else "Do not apply"
         print(f"  compare {comparison['secs']}s read {comparison['prompt_read']}/{comparison['prompt_tokens']}: "
               f"{comparison['raw'].strip()!r} missing {comparison['missing']}", flush=True)
-    run = {"track": "scoring", "comparison": comparison, "model": args.model, "fixture": args.fixture, "compact": args.compact,
+    if args.code_decisions:
+        code_decisions(answers, fx.preferences)
+    run = {"track": "scoring", "comparison": comparison, "code_decisions": args.code_decisions, "model": args.model, "fixture": args.fixture, "compact": args.compact,
            "started": started, "wall_secs": round(time.time() - t0, 1), "answers": answers,
            "report": build_report(answers)}
-    label = args.label or args.model
-    out = os.path.join(RESULTS_DIR, "scoring", args.fixture, f"{label}.json")
+    out = save(run, args.fixture, args.label or args.model)
+    print(f"{args.model} {args.fixture}: {len(answers)} jobs in {run['wall_secs']}s -> {out}")
+
+
+def save(run: dict, fixture: str, label: str) -> str:
+    out = os.path.join(RESULTS_DIR, "scoring", fixture, f"{label}.json")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     json.dump(run, open(out, "w"), indent=1)
     with open(out.removesuffix(".json") + ".md", "w") as f:
         f.write(run["report"])
-    print(f"{args.model} {args.fixture}: {len(answers)} jobs in {run['wall_secs']}s -> {out}")
+    return out
+
+
+def rebuild(args) -> None:
+    if not args.label:
+        raise SystemExit("--rebuild needs --label, so the saved run is not overwritten")
+    run = json.load(open(args.rebuild))
+    fx = Fixture.load(args.fixture, args.cv)
+    answers = run["answers"]
+    for a in answers:
+        # A comparison run's decision came from the comparison; the model's
+        # own per-job decision is model_decision. Its rank is replaced too.
+        a.pop("rank", None)
+    code_decisions(answers, fx.preferences)
+    run.update(code_decisions=True, rebuilt_from=args.rebuild, report=build_report(answers))
+    out = save(run, args.fixture, args.label)
+    tiers = [a["decision"] for a in answers]
+    print(f"{args.fixture}: {tiers.count('Apply')} Apply, {tiers.count('Maybe')} Maybe, "
+          f"{tiers.count('Do not apply')} Do not apply -> {out}")
 
 
 if __name__ == "__main__":

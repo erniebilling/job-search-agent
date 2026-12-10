@@ -192,6 +192,9 @@ def score_scoring(run: dict, fx: Fixture) -> dict:
         "jobs": len(answers),
         "parsed": sum(a["fit"] is not None and bool(a["decision"]) for a in answers),
         **ranking_scores(ranked, fx.postings()),
+        "code_decisions": int(bool(run.get("code_decisions"))),
+        "apply": sum(a["decision"] == "Apply" for a in answers),
+        "maybe": sum(a["decision"] == "Maybe" for a in answers),
         "do_not_apply": sum(a["decision"] == "Do not apply" for a in answers),
         "fit_auc": ranking_scores([{"url": a["url"], "fit_score": a["fit"], "apply_decision": a.get("model_decision") or a["decision"]}
                                    for a in answers], fx.postings())["rank_auc"],
