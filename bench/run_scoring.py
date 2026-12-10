@@ -29,13 +29,17 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 
 from bench.fixture import RESULTS_DIR, Fixture
 
-INSTRUCTIONS = """You are judging whether one job opening suits this candidate.
-
-Candidate CV:
+# The CV and preferences come first in both steps' prompts, so llama-server
+# reuses that cached prefix across every request of a run.
+HEAD = """Candidate CV:
 {cv}
 
 Candidate preferences:
 {preferences}
+
+"""
+
+INSTRUCTIONS = HEAD + """You are judging whether one job opening suits this candidate.
 
 Rules:
 - Facts about the job come only from the job text below. The CV is only for judging fit.
@@ -60,6 +64,25 @@ GRAMMAR = r"""root ::= "WHY: " line "CONCERN: " line "FIT: " score "\nDECISION: 
 line ::= [^\n]{10,300} "\n"
 score ::= [0-9] | [1-9] [0-9] | "100"
 decision ::= "Apply" | "Maybe" | "Do not apply"
+"""
+
+COMPARE = HEAD + """These are the job openings found for this candidate, each with a one-line assessment:
+
+{jobs}
+
+Compare the jobs with each other. First list every job number once, from the best fit for this
+candidate to the worst. Then list the numbers of the jobs worth applying to, or write none.
+A job in a different discipline from the candidate's is a poor fit, even if a few words in its
+title match the CV.
+
+Answer in exactly this form:
+ORDER: <numbers, best first, separated by commas>
+APPLY: <numbers, or none>
+"""
+
+COMPARE_GRAMMAR = r"""root ::= "ORDER: " nums "\nAPPLY: " ( nums | "none" ) "\n"
+nums ::= num ( ", " num )*
+num ::= [1-9] | [1-9] [0-9]
 """
 
 _FIELD_RE = re.compile(r"^(WHY|CONCERN|FIT|DECISION|ANGLE): (.*)$", re.M)
@@ -93,7 +116,7 @@ def ask(base_url: str, model: str, prefix: str, job: dict, max_tokens: int) -> d
     fields = dict(_FIELD_RE.findall(content))
     timings = resp.get("timings", {})
     return {
-        "url": job["url"], "title": job["title"], "company": job.get("company") or "Not listed",
+        "job": job, "url": job["url"], "title": job["title"], "company": job.get("company") or "Not listed",
         "secs": round(time.time() - t0, 1),
         "finish": resp["choices"][0].get("finish_reason"),
         "prompt_tokens": resp.get("usage", {}).get("prompt_tokens"),
@@ -106,11 +129,46 @@ def ask(base_url: str, model: str, prefix: str, job: dict, max_tokens: int) -> d
     }
 
 
+def compare(base_url: str, model: str, head: str, answers: list[dict]) -> dict:
+    """One request that sees every job side by side; returns the order and
+    the apply set. Numbers the model repeats or invents are dropped; jobs it
+    leaves out go last, in per-job fit order."""
+    lines = []
+    for n, a in enumerate(answers, 1):
+        job = a["job"]
+        lines.append(f"{n}. {job['title']} at {job.get('company') or 'Not listed'} "
+                     f"(work arrangement: {job.get('work') or 'not stated'}): {a['why']}")
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": COMPARE.format(**head, jobs="\n".join(lines))}],
+        "temperature": 0, "seed": 42, "max_tokens": 200, "grammar": COMPARE_GRAMMAR,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+    t0 = time.time()
+    r = requests.post(f"{base_url.rstrip('/')}/chat/completions", json=body, timeout=1800)
+    r.raise_for_status()
+    resp = r.json()
+    content = resp["choices"][0]["message"].get("content") or ""
+    order_m = re.search(r"ORDER: (.*)", content)
+    apply_m = re.search(r"APPLY: (.*)", content)
+    valid = range(1, len(answers) + 1)
+    order = []
+    for x in re.findall(r"\d+", order_m.group(1) if order_m else ""):
+        if int(x) in valid and int(x) not in order:
+            order.append(int(x))
+    missing = [n for n in sorted(valid, key=lambda n: -(answers[n - 1]["fit"] or 0)) if n not in order]
+    apply = {int(x) for x in re.findall(r"\d+", apply_m.group(1) if apply_m else "") if int(x) in valid}
+    timings = resp.get("timings", {})
+    return {"raw": content, "order": order + missing, "missing": missing, "apply": sorted(apply),
+            "secs": round(time.time() - t0, 1), "prompt_tokens": resp.get("usage", {}).get("prompt_tokens"),
+            "prompt_read": timings.get("prompt_n"), "output_tokens": resp.get("usage", {}).get("completion_tokens")}
+
+
 def build_report(answers: list[dict]) -> str:
     def cell(text):
         return str(text).replace("|", "/")
 
-    ranked = sorted(answers, key=lambda a: -(a["fit"] or 0))
+    ranked = sorted(answers, key=lambda a: (a.get("rank") or 0, -(a["fit"] or 0)))
     best = ranked[0]
     parts = ["# JobFit AI Report", "", "## Best Match", "",
              f"- **Role:** {best['title']}", f"- **Company:** {best['company']}",
@@ -139,6 +197,8 @@ def main():
     ap.add_argument("--cv", help="CV text file, or profile JSON with cv_text, for fixtures without their own")
     ap.add_argument("--base-url", default="http://pi5-llm-1:8091/v1")
     ap.add_argument("--max-tokens", type=int, default=400)
+    ap.add_argument("--compare", action="store_true",
+                    help="after the per-job answers, one request ranks all jobs side by side and picks those to apply to")
     ap.add_argument("--label")
     args = ap.parse_args()
 
@@ -146,7 +206,8 @@ def main():
 
     fx = Fixture.load(args.fixture, args.cv)
     jobs = json.load(open(args.compact))["compact"]
-    prefix = INSTRUCTIONS.format(cv=fx.cv_text.strip(), preferences=expand_state_abbreviations(fx.preferences))
+    head = {"cv": fx.cv_text.strip(), "preferences": expand_state_abbreviations(fx.preferences)}
+    prefix = INSTRUCTIONS.format(**head)
     started = datetime.datetime.now(datetime.timezone.utc).isoformat()
     t0 = time.time()
     answers = []
@@ -155,7 +216,17 @@ def main():
         answers.append(a)
         print(f"  {time.strftime('%T')} job {n:2d} {a['secs']:>6}s read {a['prompt_read']}/{a['prompt_tokens']} "
               f"out {a['output_tokens']}  {a['fit']!s:>3} {a['decision'] or '?':<12} {job['title'][:40]}", flush=True)
-    run = {"track": "scoring", "model": args.model, "fixture": args.fixture, "compact": args.compact,
+    comparison = None
+    if args.compare:
+        comparison = compare(args.base_url, args.model, head, answers)
+        for rank, n in enumerate(comparison["order"], 1):
+            a = answers[n - 1]
+            a["rank"] = rank
+            a["model_decision"] = a["decision"]
+            a["decision"] = "Apply" if n in comparison["apply"] else "Do not apply"
+        print(f"  compare {comparison['secs']}s read {comparison['prompt_read']}/{comparison['prompt_tokens']}: "
+              f"{comparison['raw'].strip()!r} missing {comparison['missing']}", flush=True)
+    run = {"track": "scoring", "comparison": comparison, "model": args.model, "fixture": args.fixture, "compact": args.compact,
            "started": started, "wall_secs": round(time.time() - t0, 1), "answers": answers,
            "report": build_report(answers)}
     label = args.label or args.model

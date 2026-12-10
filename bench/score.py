@@ -183,7 +183,9 @@ def ranking_scores(ranked: list[dict], postings: dict) -> dict:
 def score_scoring(run: dict, fx: Fixture) -> dict:
     """run_scoring.py: one request per job, report built by code."""
     answers = run["answers"]
-    ranked = [{"url": a["url"], "fit_score": a["fit"], "apply_decision": a["decision"]} for a in answers]
+    # With a comparison step the order is its ranking, not the per-job scores.
+    ranked = [{"url": a["url"], "fit_score": -a["rank"] if a.get("rank") else a["fit"], "apply_decision": a["decision"]}
+              for a in answers]
     reads = [a["prompt_read"] for a in answers[1:] if a.get("prompt_read") is not None]
     return {
         "fixture": run["fixture"], "model": run["model"], "compact": os.path.basename(run["compact"]),
@@ -191,6 +193,11 @@ def score_scoring(run: dict, fx: Fixture) -> dict:
         "parsed": sum(a["fit"] is not None and bool(a["decision"]) for a in answers),
         **ranking_scores(ranked, fx.postings()),
         "do_not_apply": sum(a["decision"] == "Do not apply" for a in answers),
+        "fit_auc": ranking_scores([{"url": a["url"], "fit_score": a["fit"], "apply_decision": a.get("model_decision") or a["decision"]}
+                                   for a in answers], fx.postings())["rank_auc"],
+        "compare": int(bool(run.get("comparison"))),
+        "compare_secs": (run.get("comparison") or {}).get("secs", ""),
+        "compare_missing": len((run.get("comparison") or {}).get("missing", [])) if run.get("comparison") else "",
         "secs": run["wall_secs"],
         "job_secs_avg": round(sum(a["secs"] for a in answers) / len(answers), 1),
         "first_prompt_read": answers[0].get("prompt_read"),
