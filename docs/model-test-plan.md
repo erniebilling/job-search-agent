@@ -91,7 +91,7 @@ uses the app's image (`bench/pod.sh`), not on the Mac.
 - `bench/code_table.py`: with `run_phase2.py --code-table`, the model writes only Job Notes and Rejected Jobs; code builds Best Match and Ranked Jobs from the notes, sorted by fit score.
 - `bench/gold_compact.py FIXTURE [--seed N]`: a compact input built from the answer key instead of a model: 12 labelled postings (up to half not relevant) from up to 5 pages, each with its real title, company, link, a page excerpt and a work arrangement read by code. Seed 1 writes `gold.json`, other seeds `gold-sN.json`. This tests the report writer's judgement without extraction errors.
 - `bench/run_scoring.py MODEL FIXTURE --compact MAPFILE`: per-job scoring. One grammar-constrained request per job (why, concern, fit, decision, angle); code builds the whole report. `--compare` adds one request that ranks all jobs side by side; `--code-decisions` takes the decision from the job title (below); `--rebuild RUNFILE --label L` reapplies code decisions to a saved run without a model.
-- `bench/title_match.py`: Apply / Do not apply / unknown from a job title and the preferences. `bench/detail_checks.py`: stated reasons to skip a job, read from its details (remote only in another state, part time, freelance, junior or level I for a senior candidate, a required clearance). `bench/rescore_decisions.py [--runs SUBSTRING] [--detail]` compares the model's decisions, the title rule and both with the detail checks on saved runs, with a total per fixture.
+- `bench/title_match.py`: Apply / Do not apply / unknown from a job title and the preferences. `bench/detail_checks.py`: stated reasons to skip a job, read from its details (remote only in another state, part time, freelance, junior or level I for a senior candidate, a required clearance). `bench/record_postings.py FIXTURE [--delay S]` fetches the page behind every LinkedIn posting in a fixture's labels through openserp, as production would, into `fixtures/<F>/postings/`; `bench/posting_page.py` reads one (found or closed, description, employment type). `bench/rescore_decisions.py [--runs SUBSTRING] [--detail] [--pages]` compares the model's decisions, the title rule and both with the detail checks on saved runs, with a total per fixture.
 - `bench/serve_model.sh start MODEL.gguf | stop | status`: run on pi5-llm-1. Stops production llama-server and serves one test model on port 8091 with production's settings and a 32k context; `stop` restarts production.
 
 Typical session (Mac, repo root):
@@ -309,6 +309,36 @@ Gemma said Do not apply to none of the 36 jobs. Both it and the title rule score
   - 4 of F4's 13 (another state twice, part time, level I).
 - **Most remaining mistakes need more input or judgement.** Clearance jobs that are only LinkedIn cards have no wording to read, and a job in a different specialty can't be matched by a pattern.
 
+### LinkedIn posting pages (F4)
+
+LinkedIn search cards give only title, company and city. To see whether the job's own page says more, all 60 of F4's LinkedIn postings were fetched through openserp's `/extract`.
+
+- **Fetching works.** About 2 s per page. 7 returned 502 at first and worked on a retry with a 6 s delay.
+- **What the pages hold:**
+  - 43 have the full description (about 2-15k characters);
+  - 15 show only the top card plus LinkedIn's "Seniority level" and "Employment type";
+  - 1 (SAIC) has closed.
+- **LinkedIn's "Seniority level" is unreliable.** 5 of the 9 jobs it calls "Entry level" are relevant, so the checks ignore it.
+
+Detail checks on the 60 postings (15 not relevant):
+
+| | Not relevant caught | Relevant flagged |
+| --- | --- | --- |
+| Search card only | 3 of 15 | 0 of 45 |
+| With the posting page | 7 of 15 | 0 of 45 |
+
+The four new catches are three stated clearances (Lockheed, PTP, VT Group) and the closed SAIC posting. Apply decisions right on F4's three gold samples:
+
+| | Search cards | Posting pages |
+| --- | --- | --- |
+| Gemma + detail checks | 24/36 | 26/36 |
+| Three tiers + detail checks | 22/36 | 24/36 |
+
+- **The 0 false alarms is optimistic.** The first version flagged 5 relevant jobs, from boilerplate: "full-time or part-time" pay text, a credit "security clearance" check, a California privacy notice, a related-jobs list, and "Senior Data Analyst I". The patterns were fixed against these pages; F1 and F2 still show no false alarms.
+- **Still missed:** jobs whose page states no clearance or state limit in plain words (a second Lockheed job, Koniag, Oxley) and jobs in a different specialty, which need judgement.
+- **Cost in production:** one page read per LinkedIn posting, against today's limit of 5 reads per run.
+- **Not yet tried:** giving Gemma the description itself. That adds about 1-3k prompt tokens per job, or roughly 15-25 minutes per 12 jobs.
+
 ### Where this points
 
 - **Extraction:** code for Indeed and LinkedIn listing pages; the 2B, with code choosing the grammar, for single postings and dead pages.
@@ -317,11 +347,11 @@ Gemma said Do not apply to none of the 36 jobs. Both it and the title rule score
   - Gemma does not fit on an 8 GB cluster node, so this runs on pi5-llm-1.
 - **Order:** by Gemma's per-job fit score. Its rank_auc averaged 0.88 (F1), 0.67 (F2) and 0.73 (F4), better than chance on all three.
 - **Decisions:** no tested setup is reliable on its own; the best on each fixture still gets 20-33% wrong.
-  - The detail checks are a safe override for any setup.
+  - The detail checks are a safe override for any setup. With LinkedIn posting pages they catch about half of F4's bad LinkedIn jobs instead of a fifth.
   - The title rule should not be adopted: it helps on F1 and F2 but hurts on F4.
   - A cheaper alternative: present a ranked shortlist with flags from the detail checks ("Remote in California only"), rather than an Apply / Do not apply verdict.
 - **Still open:**
-  - fetching LinkedIn posting pages, so a decision can see the job's details (costs page reads, limited to 5 per run);
+  - whether posting pages are worth their page reads in production, and whether Gemma judges better with the description;
   - code extraction for listing pages wired into the pipeline;
   - a review of F4's labels;
   - the human 1-5 scores.
