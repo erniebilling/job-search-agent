@@ -11,10 +11,14 @@ contains --runs), compare these decisions with the labels:
                finds a reason (another state, part time, junior, ...)
   tiers+chk    the tiers, with the same override
 
+With --pages, a job whose posting page was fetched (record_postings.py)
+also gets the page's description and employment type for the checks; a
+closed posting counts as a reason.
+
 Relevant jobs should get Apply or Maybe; not relevant, Do not apply. A
 TOTAL line per fixture sums the runs listed.
 
-  python3 bench/rescore_decisions.py [--runs SUBSTRING] [--detail]
+  python3 bench/rescore_decisions.py [--runs SUBSTRING] [--pages] [--detail]
 """
 
 import argparse
@@ -25,6 +29,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bench.detail_checks import reasons  # noqa: E402
+from bench.posting_page import parse  # noqa: E402
 from bench.title_match import match  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,13 +48,24 @@ def fixture_text(fixture):
     return meta["preferences"], cv
 
 
+def posting_pages(fixture):
+    """Parsed posting pages by url, if the fixture has any."""
+    path = os.path.join(HERE, "fixtures", fixture)
+    index = os.path.join(path, "postings.json")
+    if not os.path.exists(index):
+        return {}
+    return {url: parse(open(os.path.join(path, v["file"])).read()) for url, v in json.load(open(index)).items()}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", default="", help="only runs whose file name contains this")
+    ap.add_argument("--pages", action="store_true", help="add facts from fetched posting pages to the checks")
     ap.add_argument("--detail", action="store_true", help="print every job's decisions")
     args = ap.parse_args()
 
     texts = {}
+    pages = {}
     totals = {}
     print(f"{'fixture':8}{'run':46}" + "".join(f"{c:>11}" for c in COLUMNS))
     for path in sorted(glob.glob(os.path.join(HERE, "results", "scoring", "*", "*.json"))):
@@ -59,6 +75,7 @@ def main():
         fixture = os.path.basename(os.path.dirname(path))
         if fixture not in texts:
             texts[fixture] = fixture_text(fixture)
+            pages[fixture] = posting_pages(fixture) if args.pages else {}
         prefs, cv = texts[fixture]
         run = json.load(open(path))
         # compact is the gold file's path, relative to the repo or in the pod.
@@ -73,7 +90,12 @@ def main():
                 continue
             n += 1
             m = match(a["title"], prefs)
+            page = pages[fixture].get(a["url"])
+            if page:
+                job = {**job, "description": page["description"], "employment": page["employment"]}
             why = reasons(job, prefs, cv)
+            if page and not page["found"]:
+                why.append("closed")
             model = a.get("model_decision") or a.get("decision")
             got = {
                 "model": model,

@@ -11,7 +11,8 @@ never yes:
   clearance    a security clearance is required
 
 reasons(job, preferences, cv) returns the list of reasons (empty: no
-objection). job has title, location and details, as in a compact list.
+objection). job has title, location and details, as in a compact list, and optionally
+the description and employment type from the posting page (posting_page.py).
 """
 
 import re
@@ -37,14 +38,18 @@ _STATE_ONLY = [
     re.compile(rf"Remote in ({_NAMES})\b"),
     re.compile(rf"\bUS-({_ABBRS})-Remote\b"),
     re.compile(rf"\b({_NAMES})[ -]Based\b", re.I),
-    re.compile(rf"\b(?:reside|live|located) in (?:the state of )?({_NAMES})\b", re.I),
+    re.compile(rf"\b(?:reside|resides|live|located) in (?:the state of )?({_NAMES})\b", re.I),
 ]
 _PART_TIME = re.compile(r"\bpart[- ]time\b", re.I)
+# Pay-policy boilerplate: "full-time or part-time status".
+_EITHER_TIME = re.compile(r"\bfull[- ]time (?:or|and|/) part[- ]time\b", re.I)
 _FREELANCE = re.compile(r"\b(freelance|gig)\b", re.I)
 _JUNIOR = re.compile(r"\b(junior|jr\.?|entry[- ]level|intern|internship|apprentice)\b", re.I)
 # Level I, as in "Data Analyst I" or "Analyst I - CETCE", but not II or III.
 _LEVEL_ONE = re.compile(r"\b[A-Za-z]+ I\b(?![IV])")
-_CLEARANCE = re.compile(r"\b(security clearance|clearance required|active clearance|TS/SCI|top secret|polygraph)\b", re.I)
+_CLEARANCE = re.compile(
+    r"(?<!credit )\b((?:secret|security|active|government|dod|federal|public trust)\s+clearance|clearance level|clearance (?:is )?required"
+    r"|obtain (?:and maintain )?(?:a|an) .{0,30}clearance|TS/SCI|top secret|polygraph)\b", re.I)
 _YEARS = re.compile(r"\b(\d{1,2})\+? years\b", re.I)
 
 
@@ -71,7 +76,8 @@ def candidate(preferences, cv=""):
 def reasons(job, preferences, cv=""):
     who = candidate(preferences, cv)
     title = job.get("title") or ""
-    text = " ".join(str(job.get(k) or "") for k in ("title", "location", "details"))
+    # description and employment come from a fetched posting page, if any.
+    text = " ".join(str(job.get(k) or "") for k in ("title", "location", "details", "description", "employment"))
     out = []
     for pattern in _STATE_ONLY:
         m = pattern.search(text)
@@ -81,11 +87,15 @@ def reasons(job, preferences, cv=""):
             if state != who["state"]:
                 out.append(f"other_state: {state}")
                 break
-    if _PART_TIME.search(text) and not who["part_time_ok"]:
+    # A posting page's employment type, when there is one, settles part time.
+    employment = job.get("employment") or ""
+    part_time = _PART_TIME.search(employment) if employment else _PART_TIME.search(_EITHER_TIME.sub("", text))
+    if part_time and not who["part_time_ok"]:
         out.append("part_time")
     if _FREELANCE.search(text) and not who["freelance_ok"]:
         out.append("freelance")
-    if who["senior"] and (_JUNIOR.search(title) or _LEVEL_ONE.search(title)):
+    level_one = _LEVEL_ONE.search(title) and not re.search(r"\b(senior|sr\.?)\b", title, re.I)
+    if who["senior"] and (_JUNIOR.search(title) or level_one):
         out.append("junior")
     if _CLEARANCE.search(text):
         out.append("clearance")
