@@ -91,8 +91,8 @@ with gr.Blocks(title="JobFit AI") as demo:
         """
 # JobFit AI
 
-Manage your CV and job preferences, and browse daily job-fit reports.
-The job search itself runs automatically once a day; this app only stores your
+Manage your CV and job preferences, and browse job-fit reports.
+The job search itself runs automatically every 4 hours; this app only stores your
 profile and displays results.
 """
     )

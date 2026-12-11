@@ -337,7 +337,22 @@ The four new catches are three stated clearances (Lockheed, PTP, VT Group) and t
 - **The 0 false alarms is optimistic.** The first version flagged 5 relevant jobs, from boilerplate: "full-time or part-time" pay text, a credit "security clearance" check, a California privacy notice, a related-jobs list, and "Senior Data Analyst I". The patterns were fixed against these pages; F1 and F2 still show no false alarms.
 - **Still missed:** jobs whose page states no clearance or state limit in plain words (a second Lockheed job, Koniag, Oxley) and jobs in a different specialty, which need judgement.
 - **Cost in production:** one page read per LinkedIn posting, against today's limit of 5 reads per run.
-- **Not yet tried:** giving Gemma the description itself. That adds about 1-3k prompt tokens per job, or roughly 15-25 minutes per 12 jobs.
+
+**Gemma with the description** (`run_scoring.py --pages`). Gemma's per-job prompt also got each job's description (up to 6,000 characters), its employment type and whether it had closed. That covered 32 of the 36 jobs, 20 of them with a description.
+
+| Sample | fit rank_auc, card only | fit rank_auc, with page | Time, card only | Time, with page |
+| --- | --- | --- | --- | --- |
+| 1 | 0.83 | 0.75 | 394 s | 794 s |
+| 2 | 0.72 | 0.68 | 393 s | 716 s |
+| 3 | 0.64 | 0.75 | 402 s | 738 s |
+| Mean | 0.73 | 0.73 | | |
+
+- **Ranking did not improve,** and each run took about twice as long.
+- **Gemma's decisions got more generous, not sharper.** It never said Do not apply. Several Maybes became Apply, for relevant and not-relevant jobs alike.
+- **It did not act on what the pages state.** VT Group's description names a clearance, but the job stayed at 75 and Maybe. Fingerprint's ML accuracy role rose from 60 to 75.
+- **The decision totals are unchanged** (Gemma + checks 26/36), because the detail checks already read the same pages.
+
+So the pages are worth fetching for the code checks, not for the model.
 
 ### Where this points
 
@@ -351,7 +366,7 @@ The four new catches are three stated clearances (Lockheed, PTP, VT Group) and t
   - The title rule should not be adopted: it helps on F1 and F2 but hurts on F4.
   - A cheaper alternative: present a ranked shortlist with flags from the detail checks ("Remote in California only"), rather than an Apply / Do not apply verdict.
 - **Still open:**
-  - whether posting pages are worth their page reads in production, and whether Gemma judges better with the description;
+  - whether posting pages are worth their page reads in production (for the code checks: Gemma did not judge better with the description);
   - code extraction for listing pages wired into the pipeline;
   - a review of F4's labels;
   - the human 1-5 scores.

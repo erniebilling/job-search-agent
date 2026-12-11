@@ -99,7 +99,7 @@ async def run_jobfit_once(cv_text: str, preferences: str) -> tuple[str, JobFitRu
     log.info("Job preferences used for this search: %s", preferences)
     run_context = JobFitRunContext()
     agents = build_agents()
-    run_config = RunConfig(workflow_name="JobFit AI Ollama Search", tracing_disabled=True)
+    run_config = RunConfig(workflow_name="JobFit AI Search", tracing_disabled=True)
     result = await Runner.run(
         agents.search,
         prompt,

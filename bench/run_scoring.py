@@ -96,7 +96,32 @@ def job_text(job: dict) -> str:
     lines.append(f"Work arrangement: {job.get('work') or 'not stated'}")
     if job.get("details"):
         lines.append(f"From the page: {job['details']}")
+    if job.get("closed"):
+        lines.append("Posting: closed, no longer accepting applications")
+    if job.get("employment"):
+        lines.append(f"Employment type: {job['employment']}")
+    if job.get("description"):
+        lines.append(f"Job description:\n{job['description']}")
     return "\n".join(lines)
+
+
+def add_pages(jobs: list[dict], fixture: str, limit: int) -> int:
+    """Copy facts from the fixture's fetched posting pages into each job."""
+    from bench.rescore_decisions import posting_pages
+
+    pages = posting_pages(fixture)
+    for job in jobs:
+        page = pages.get(job["url"])
+        if not page:
+            continue
+        if not page["found"]:
+            job["closed"] = True
+            continue
+        if page.get("employment"):
+            job["employment"] = page["employment"]
+        if page.get("description"):
+            job["description"] = page["description"][:limit]
+    return sum(job["url"] in pages for job in jobs)
 
 
 def ask(base_url: str, model: str, prefix: str, job: dict, max_tokens: int) -> dict:
@@ -223,6 +248,9 @@ def main():
                     help="take the apply decision and the tier order from the job title, not the model")
     ap.add_argument("--rebuild", metavar="RUNFILE",
                     help="no model requests: apply --code-decisions to a saved run's answers and save it under --label")
+    ap.add_argument("--pages", type=int, nargs="?", const=6000, metavar="CHARS",
+                    help="add each job's fetched posting page: description (up to CHARS, default 6000), "
+                         "employment type, closed")
     ap.add_argument("--label")
     args = ap.parse_args()
     if args.rebuild:
@@ -232,6 +260,8 @@ def main():
 
     fx = Fixture.load(args.fixture, args.cv)
     jobs = json.load(open(args.compact))["compact"]
+    if args.pages:
+        print(f"  posting pages for {add_pages(jobs, args.fixture, args.pages)} of {len(jobs)} jobs", flush=True)
     head = {"cv": fx.cv_text.strip(), "preferences": expand_state_abbreviations(fx.preferences)}
     prefix = INSTRUCTIONS.format(**head)
     started = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -254,7 +284,7 @@ def main():
               f"{comparison['raw'].strip()!r} missing {comparison['missing']}", flush=True)
     if args.code_decisions:
         code_decisions(answers, fx.preferences)
-    run = {"track": "scoring", "comparison": comparison, "code_decisions": args.code_decisions, "model": args.model, "fixture": args.fixture, "compact": args.compact,
+    run = {"track": "scoring", "comparison": comparison, "code_decisions": args.code_decisions, "pages": args.pages, "model": args.model, "fixture": args.fixture, "compact": args.compact,
            "started": started, "wall_secs": round(time.time() - t0, 1), "answers": answers,
            "report": build_report(answers)}
     out = save(run, args.fixture, args.label or args.model)

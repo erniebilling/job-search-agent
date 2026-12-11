@@ -1,4 +1,4 @@
-# pi5-llm-1 is the standalone llama.cpp box serving Ollama-compatible inference
+# pi5-llm-1 is the standalone llama.cpp box serving OpenAI-compatible inference
 # for jobfit-web/jobfit-worker (see k8s/configmap.yaml OLLAMA_BASE_URL). It's a
 # LAN device outside the k3s cluster and only advertises itself via mDNS
 # (pi5-llm-1.local), which CoreDNS cannot resolve, so it needs a static entry.
